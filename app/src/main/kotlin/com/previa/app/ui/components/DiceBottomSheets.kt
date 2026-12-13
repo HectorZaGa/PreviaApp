@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,34 +33,40 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.previa.app.data.GameData
+import com.previa.app.data.DiceType
 import com.previa.app.ui.theme.PreviaColors
+import com.previa.app.ui.theme.PreviaTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiceSettingsBottomSheet(
-    currentSides: Int,
+    currentDiceType: DiceType,
     diceCount: Int,
     is3dMode: Boolean,
     randomSingleRule: Boolean,
-    onSidesChanged: (Int) -> Unit,
+    onDiceTypeChanged: (DiceType) -> Unit,
     onCountChanged: (Int) -> Unit,
     onIs3dModeChanged: (Boolean) -> Unit,
     onRandomSingleRuleChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isPercentileLocked = currentDiceType.isPercentilePair
+    val effectiveCount = if (isPercentileLocked) 2 else diceCount
+    val rangeMin = if (isPercentileLocked) 1 else effectiveCount
+    val rangeMax = if (isPercentileLocked) 100 else currentDiceType.sides * effectiveCount
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141418),
-        contentColor = PreviaColors.TextPrimary,
+        containerColor = PreviaTheme.colors.sheetBackground,
+        contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -77,52 +84,81 @@ fun DiceSettingsBottomSheet(
                 Icon(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = null,
-                    tint = PreviaColors.Fuchsia,
+                    tint = PreviaTheme.colors.accentContent,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = "Configuración de Dados",
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White
+                    color = PreviaTheme.colors.textPrimary
                 )
             }
 
-            // Cantidad: 1, 2 o 3 dados
+            // Cantidad: 1, 2 o 3 dados (bloqueado en 2 dados cuando es d100)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Layers,
-                        contentDescription = null,
-                        tint = PreviaColors.Cyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "CANTIDAD DE DADOS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PreviaColors.TextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Layers,
+                            contentDescription = null,
+                            tint = PreviaColors.Cyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "CANTIDAD DE DADOS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PreviaTheme.colors.textSecondary
+                        )
+                    }
+
+                    if (isPercentileLocked) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = PreviaColors.Amber,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "d100 usa 2 dados",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    letterSpacing = 0.sp,
+                                    fontSize = 11.sp
+                                ),
+                                color = PreviaColors.Amber
+                            )
+                        }
+                    }
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .alpha(if (isPercentileLocked) 0.55f else 1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black.copy(alpha = 0.35f))
-                        .border(1.dp, PreviaColors.CardBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, PreviaTheme.colors.cardBorder, RoundedCornerShape(16.dp))
                         .padding(5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(1 to "1 Dado", 2 to "2 Dados", 3 to "3 Dados").forEach { (count, label) ->
-                        val selected = diceCount == count
+                        val selected = effectiveCount == count
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) Color.White else Color.Transparent)
-                                .clickable { onCountChanged(count) }
+                                .clickable(enabled = !isPercentileLocked) { onCountChanged(count) }
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -131,14 +167,14 @@ fun DiceSettingsBottomSheet(
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = if (selected) Color(0xFF09090B) else PreviaColors.TextSecondary
+                                color = if (selected) Color(0xFF09090B) else PreviaTheme.colors.textSecondary
                             )
                         }
                     }
                 }
             }
 
-            // Caras: icono geométrico del dado con solo el número en el centro
+            // Tipo de dado: D6 puntos (default), D4, D6 números, D8, D10, D12, D20, D100
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -146,59 +182,57 @@ fun DiceSettingsBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "CARAS DEL DADO",
+                        text = "TIPO DE DADO",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PreviaColors.TextSecondary
+                        color = PreviaTheme.colors.textSecondary
                     )
                     Text(
-                        text = "Rango: $diceCount – ${currentSides * diceCount}",
+                        text = "Rango: $rangeMin – $rangeMax",
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 0.sp,
                             fontSize = 11.sp
                         ),
-                        color = Color(0xFFF0ABFC),
+                        color = PreviaTheme.colors.accentContent,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(PreviaColors.Fuchsia.copy(alpha = 0.16f))
-                            .border(1.dp, PreviaColors.Fuchsia.copy(alpha = 0.3f), RoundedCornerShape(50))
+                            .background(PreviaTheme.colors.accentSoft)
+                            .border(1.dp, PreviaTheme.colors.accentContent.copy(alpha = 0.35f), RoundedCornerShape(50))
                             .padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GameData.DICE_SIDES.chunked(4).forEach { rowItems ->
+                    DiceType.entries.chunked(4).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            rowItems.forEach { sides ->
-                                val selected = sides == currentSides
+                            rowItems.forEach { type ->
+                                val selected = type == currentDiceType
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(
-                                            if (selected) PreviaColors.Fuchsia
-                                            else Color.White.copy(alpha = 0.06f)
+                                            if (selected) PreviaTheme.colors.accent
+                                            else PreviaTheme.colors.buttonSurface
                                         )
                                         .border(
                                             1.dp,
-                                            if (selected) PreviaColors.Fuchsia else PreviaColors.CardBorder,
+                                            if (selected) PreviaTheme.colors.accent else PreviaTheme.colors.cardBorder,
                                             RoundedCornerShape(14.dp)
                                         )
-                                        .clickable { onSidesChanged(sides) }
+                                        .clickable { onDiceTypeChanged(type) }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     PolyhedralDieIconBadge(
-                                        sides = sides,
+                                        sides = type.sides,
                                         selected = selected,
+                                        showPips = type.isPips,
                                         size = 40.dp
                                     )
                                 }
-                            }
-                            repeat(4 - rowItems.size) {
-                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -210,14 +244,14 @@ fun DiceSettingsBottomSheet(
                 Text(
                     text = "ESTILO VISUAL",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PreviaColors.TextSecondary
+                    color = PreviaTheme.colors.textSecondary
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black.copy(alpha = 0.35f))
-                        .border(1.dp, PreviaColors.CardBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, PreviaTheme.colors.cardBorder, RoundedCornerShape(16.dp))
                         .padding(5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -237,14 +271,13 @@ fun DiceSettingsBottomSheet(
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = if (selected) Color(0xFF09090B) else PreviaColors.TextSecondary
+                                color = if (selected) Color(0xFF09090B) else PreviaTheme.colors.textSecondary
                             )
                         }
                     }
                 }
             }
 
-            // Switch: Reto aleatorio cuando hay múltiples reglas en una misma cara
             PreviaGlassCard(
                 shape = RoundedCornerShape(18.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
@@ -260,7 +293,7 @@ fun DiceSettingsBottomSheet(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = Color.White
+                            color = PreviaTheme.colors.textPrimary
                         )
                         Text(
                             text = if (randomSingleRule) {
@@ -273,7 +306,7 @@ fun DiceSettingsBottomSheet(
                                 letterSpacing = 0.sp,
                                 lineHeight = 15.sp
                             ),
-                            color = PreviaColors.TextMuted
+                            color = PreviaTheme.colors.textMuted
                         )
                     }
                     Spacer(Modifier.width(12.dp))
@@ -281,8 +314,8 @@ fun DiceSettingsBottomSheet(
                         checked = randomSingleRule,
                         onCheckedChange = onRandomSingleRuleChanged,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = PreviaColors.Fuchsia,
+                            checkedThumbColor = PreviaTheme.colors.onAccent,
+                            checkedTrackColor = PreviaTheme.colors.accent,
                             uncheckedThumbColor = Color.White,
                             uncheckedTrackColor = Color(0xFF334155)
                         )
@@ -290,12 +323,12 @@ fun DiceSettingsBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = PreviaColors.CardBorder)
+            HorizontalDivider(color = PreviaTheme.colors.cardBorder)
 
             PreviaPrimaryButton(
                 text = "LISTO",
                 icon = Icons.Rounded.AutoAwesome,
-                gradientColors = listOf(PreviaColors.Fuchsia, PreviaColors.Purple),
+                gradientColors = listOf(PreviaTheme.colors.accent, PreviaColors.Purple),
                 onClick = onDismiss
             )
         }

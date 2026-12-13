@@ -50,7 +50,10 @@ fun PolyhedralDieView(
     rotationZ: Float,
     scale: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    usePipsForD6: Boolean = true,
+    customDisplayText: String? = null,
+    customLabelText: String? = null
 ) {
     Box(
         modifier = modifier
@@ -105,18 +108,20 @@ fun PolyhedralDieView(
                         cornerRadius = CornerRadius(radius, radius),
                         style = borderStroke
                     )
-                    D6_PIP_COORDS[value.coerceIn(1, 6)].orEmpty().forEach { (px, py) ->
-                        val center = Offset(px * w, py * h)
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.25f),
-                            radius = w * 0.115f,
-                            center = center
-                        )
-                        drawCircle(
-                            color = Color.White,
-                            radius = w * 0.085f,
-                            center = center
-                        )
+                    if (usePipsForD6) {
+                        D6_PIP_COORDS[value.coerceIn(1, 6)].orEmpty().forEach { (px, py) ->
+                            val center = Offset(px * w, py * h)
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.25f),
+                                radius = w * 0.115f,
+                                center = center
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = w * 0.085f,
+                                center = center
+                            )
+                        }
                     }
                 }
                 4 -> {
@@ -202,11 +207,13 @@ fun PolyhedralDieView(
             }
         }
 
-        if (sides != 6) {
+        if (sides != 6 || !usePipsForD6) {
+            val displayText = customDisplayText ?: value.toString()
+            val labelText = customLabelText ?: "d$sides"
             val valueSize = when {
-                size <= 104.dp && value >= 100 -> 24.sp
+                size <= 104.dp && displayText.length >= 3 -> 24.sp
                 size <= 104.dp -> 30.sp
-                value >= 100 -> 30.sp
+                displayText.length >= 3 -> 30.sp
                 else -> 38.sp
             }
             val topPadding = if (sides == 4) 18.dp else 0.dp
@@ -215,7 +222,7 @@ fun PolyhedralDieView(
                 modifier = Modifier.padding(top = topPadding)
             ) {
                 Text(
-                    text = value.toString(),
+                    text = displayText,
                     style = MaterialTheme.typography.displaySmall.copy(
                         fontSize = valueSize,
                         fontWeight = FontWeight.Black,
@@ -224,7 +231,7 @@ fun PolyhedralDieView(
                     color = Color.White
                 )
                 Text(
-                    text = "d$sides",
+                    text = labelText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
                         letterSpacing = 0.6.sp
@@ -244,7 +251,8 @@ fun PolyhedralDieIconBadge(
     sides: Int,
     selected: Boolean,
     modifier: Modifier = Modifier,
-    size: Dp = 36.dp
+    size: Dp = 36.dp,
+    showPips: Boolean = false
 ) {
     Box(
         modifier = modifier.size(size),
@@ -281,6 +289,16 @@ fun PolyhedralDieIconBadge(
                         cornerRadius = CornerRadius(w * 0.22f, w * 0.22f),
                         style = stroke
                     )
+                    if (showPips) {
+                        val pipColor = if (selected) Color.White else Color.White.copy(alpha = 0.90f)
+                        D6_PIP_COORDS[6].orEmpty().forEach { (px, py) ->
+                            drawCircle(
+                                color = pipColor,
+                                radius = w * 0.068f,
+                                center = Offset(px * w, py * h)
+                            )
+                        }
+                    }
                 }
                 4 -> {
                     val p = polygon(listOf(0.50f to 0.10f, 0.92f to 0.86f, 0.08f to 0.86f))
@@ -337,15 +355,17 @@ fun PolyhedralDieIconBadge(
             }
         }
 
-        Text(
-            text = sides.toString(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = if (sides >= 100) 10.sp else 12.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.sp
-            ),
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.90f),
-            modifier = Modifier.padding(top = if (sides == 4) 6.dp else 0.dp)
-        )
+        if (!(sides == 6 && showPips)) {
+            Text(
+                text = sides.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (sides >= 100) 10.sp else 12.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.sp
+                ),
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.padding(top = if (sides == 4) 6.dp else 0.dp)
+            )
+        }
     }
 }

@@ -99,6 +99,7 @@ data class SharedRulesPayload(
 
 object DiceRulesRepository {
     private const val PREFS_NAME = "previa_prefs"
+    private const val KEY_DICE_TYPE = "dice_party_type"
     private const val KEY_SIDES = "dice_party_sides"
     private const val KEY_COUNT = "dice_party_count"
     private const val KEY_SOUND = "dice_party_sound"
@@ -169,14 +170,19 @@ object DiceRulesRepository {
     fun iconLabelFor(id: String): String =
         RULE_ICONS.firstOrNull { it.id == id }?.label ?: "Icono"
 
-    fun loadSides(context: Context): Int {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_SIDES, 6)
-        return if (raw in GameData.DICE_SIDES) raw else 6
+    fun loadDiceType(context: Context): DiceType {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedId = prefs.getString(KEY_DICE_TYPE, null)
+        if (savedId != null) return DiceType.fromId(savedId)
+        val legacySides = prefs.getInt(KEY_SIDES, 6)
+        return DiceType.fromSides(legacySides)
     }
 
-    fun saveSides(context: Context, sides: Int) {
+    fun saveDiceType(context: Context, type: DiceType) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_SIDES, sides).apply()
+            .putString(KEY_DICE_TYPE, type.id)
+            .putInt(KEY_SIDES, type.sides)
+            .apply()
     }
 
     fun loadCount(context: Context): Int {

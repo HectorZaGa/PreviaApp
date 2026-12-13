@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,7 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -63,8 +61,9 @@ import com.previa.app.audio.DiceSoundPlayer
 import com.previa.app.data.CustomDiceRule
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
+import com.previa.app.data.DiceType
+import com.previa.app.gl.Dice3DStage
 import com.previa.app.ui.components.DiceSettingsBottomSheet
-import com.previa.app.ui.components.Die3DView
 import com.previa.app.ui.components.PolyhedralDieView
 import com.previa.app.ui.components.PreviaGameTopBar
 import com.previa.app.ui.components.PreviaGlassCard
@@ -74,17 +73,15 @@ import com.previa.app.ui.theme.PreviaColors
 import com.previa.app.ui.theme.PreviaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.random.Random
 
 @Composable
 fun DiceGameScreen(
-    currentSides: Int,
+    currentDiceType: DiceType,
     diceCount: Int,
     is3dMode: Boolean,
     rulesState: DiceRulesState,
-    onSidesChanged: (Int) -> Unit,
+    onDiceTypeChanged: (DiceType) -> Unit,
     onCountChanged: (Int) -> Unit,
     onIs3dModeChanged: (Boolean) -> Unit,
     onRandomSingleRuleChanged: (Boolean) -> Unit,
@@ -96,36 +93,48 @@ fun DiceGameScreen(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
+    val currentSides = currentDiceType.sides
+    val effectiveCount = if (currentDiceType.isPercentilePair) 2 else diceCount
+
     var soundEnabled by remember { mutableStateOf(DiceRulesRepository.loadSoundEnabled(context)) }
-    var values by remember { mutableStateOf(List(3) { currentSides }) }
+
+    // Para tipos normales: valores 1..sides; para d100: indices 0..9 (decenas y unidades)
+    var values by remember {
+        mutableStateOf(
+            if (currentDiceType.isPercentilePair) listOf(0, 0, 0)
+            else List(3) { currentSides }
+        )
+    }
     var isRolling by remember { mutableStateOf(false) }
     var hasRolled by remember { mutableStateOf(false) }
+    var rollTrigger by remember { mutableIntStateOf(0) }
     var matchedRules by remember { mutableStateOf<List<CustomDiceRule>>(emptyList()) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var arenaHeightPx by remember { mutableFloatStateOf(720f) }
 
-    LaunchedEffect(currentSides, diceCount) {
-        values = List(3) { currentSides }
+    LaunchedEffect(currentDiceType, diceCount) {
+        values = if (currentDiceType.isPercentilePair) listOf(0, 0, 0) else List(3) { currentSides }
         hasRolled = false
         matchedRules = emptyList()
     }
 
-    // Animaciones 2D
     val rotation2dAnim = remember { Animatable(0f) }
     val scale2dAnim = remember { Animatable(1f) }
 
-    // Animaciones 3D: progreso del lanzamiento desde abajo hacia el centro (0f..1f)
-    val throw3dAnim = remember { Animatable(1f) }
-    val rotX3dAnim = remember { Animatable(22f) }
-    val rotY3dAnim = remember { Animatable(-28f) }
-    val rotZ3dAnim = remember { Animatable(0f) }
+    val activeValues = values.take(effectiveCount)
+    val percentileTotal = if (currentDiceType.isPercentilePair) {
+        val tens = activeValues[0].coerceIn(0, 9)
+        val units = activeValues[1].coerceIn(0, 9)
+        if (tens == 0 && units == 0) 100 else tens * 10 + units
+    } else {
+        0
+    }
+    val evalFaces = if (currentDiceType.isPercentilePair) listOf(percentileTotal) else activeValues
+    val total = if (currentDiceType.isPercentilePair) percentileTotal else activeValues.sum()
+    val allSame = hasRolled && !isRolling && !currentDiceType.isPercentilePair &&
+        effectiveCount > 1 && activeValues.all { it == activeValues.first() }
 
-    val activeResults = values.take(diceCount)
-    val total = activeResults.sum()
-    val allSame = hasRolled && !isRolling && diceCount > 1 && activeResults.all { it == activeResults.first() }
-
-    fun evaluateMatchedRules(results: List<Int>): List<CustomDiceRule> {
-        val uniqueFaces = results.toSet()
+    fun evaluateMatchedRules(facesForRules: List<Int>): List<CustomDiceRule> {
+        val uniqueFaces = facesForRules.toSet()
         return if (rulesState.randomSingleRule) {
             uniqueFaces.sorted().mapNotNull { face ->
                 val candidates = rulesState.rules.filter { it.face == face }
@@ -143,45 +152,22 @@ fun DiceGameScreen(
         matchedRules = emptyList()
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
+        val finalValues = if (currentDiceType.isPercentilePair) {
+            listOf(Random.nextInt(0, 10), Random.nextInt(0, 10), 0)
+        } else {
+            List(3) { Random.nextInt(1, currentSides + 1) }
+        }
+
         scope.launch {
             if (is3dMode) {
-                launch {
-                    throw3dAnim.snapTo(0f)
-                    throw3dAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 720, easing = LinearOutSlowInEasing)
-                    )
-                }
-                launch {
-                    rotX3dAnim.snapTo(22f)
-                    rotX3dAnim.animateTo(
-                        targetValue = 382f,
-                        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-                    )
-                    rotX3dAnim.snapTo(22f)
-                }
-                launch {
-                    rotY3dAnim.snapTo(-28f)
-                    rotY3dAnim.animateTo(
-                        targetValue = 332f,
-                        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-                    )
-                    rotY3dAnim.snapTo(-28f)
-                }
-                launch {
-                    rotZ3dAnim.snapTo(0f)
-                    rotZ3dAnim.animateTo(
-                        targetValue = 360f,
-                        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-                    )
-                    rotZ3dAnim.snapTo(0f)
-                }
+                values = finalValues
+                rollTrigger += 1
 
                 repeat(8) {
-                    values = List(3) { Random.nextInt(1, currentSides + 1) }
                     if (soundEnabled) DiceSoundPlayer.playTick()
-                    delay(75)
+                    delay(90)
                 }
+                delay(120)
             } else {
                 launch {
                     rotation2dAnim.snapTo(0f)
@@ -198,20 +184,31 @@ fun DiceGameScreen(
                 }
 
                 repeat(7) {
-                    values = List(3) { Random.nextInt(1, currentSides + 1) }
+                    values = if (currentDiceType.isPercentilePair) {
+                        listOf(Random.nextInt(0, 10), Random.nextInt(0, 10), 0)
+                    } else {
+                        List(3) { Random.nextInt(1, currentSides + 1) }
+                    }
                     if (soundEnabled) DiceSoundPlayer.playTick()
                     delay(65)
                 }
+                values = finalValues
             }
 
-            val finalValues = List(3) { Random.nextInt(1, currentSides + 1) }
-            values = finalValues
-            val finalActive = finalValues.take(diceCount)
-            val finalTotal = finalActive.sum()
-            val isCrit = finalTotal == currentSides * diceCount
-            val isFumble = finalTotal == diceCount
+            val finalEval = if (currentDiceType.isPercentilePair) {
+                val t = finalValues[0].coerceIn(0, 9)
+                val u = finalValues[1].coerceIn(0, 9)
+                listOf(if (t == 0 && u == 0) 100 else t * 10 + u)
+            } else {
+                finalValues.take(effectiveCount)
+            }
+            val finalTotal = finalEval.sum()
+            val isCrit = if (currentDiceType.isPercentilePair) finalTotal == 100
+            else finalTotal == currentSides * effectiveCount
+            val isFumble = if (currentDiceType.isPercentilePair) finalTotal == 1
+            else finalTotal == effectiveCount
 
-            matchedRules = evaluateMatchedRules(finalActive)
+            matchedRules = evaluateMatchedRules(finalEval)
             hasRolled = true
             isRolling = false
 
@@ -225,27 +222,16 @@ fun DiceGameScreen(
         }
     }
 
-    val dieSize = when (diceCount) {
+    val dieSize = when (effectiveCount) {
         1 -> 150.dp
         2 -> 118.dp
         else -> 92.dp
     }
 
-    // Cálculo de física 3D (sale desde abajo del contenedor y cae al centro con arco y rebote)
-    val t3d = throw3dAnim.value.coerceIn(0f, 1f)
-    val liftFactor = sin(t3d * PI).toFloat().coerceIn(0f, 1f)
-    val throwOffsetY = if (isRolling && is3dMode) {
-        val startY = arenaHeightPx * 0.56f
-        val baseLinear = startY * (1f - t3d) * (1f - t3d)
-        val arcLift = -liftFactor * (arenaHeightPx * 0.08f)
-        baseLinear + arcLift
+    val targetFaceIndices = if (currentDiceType.isPercentilePair) {
+        listOf(activeValues[0].coerceIn(0, 9), activeValues[1].coerceIn(0, 9))
     } else {
-        0f
-    }
-    val scale3d = if (isRolling && is3dMode) {
-        0.78f + 0.44f * liftFactor + 0.22f * t3d
-    } else {
-        1f
+        activeValues.map { (it - 1).coerceIn(0, currentSides - 1) }
     }
 
     Column(
@@ -306,10 +292,10 @@ fun DiceGameScreen(
             }
         }
 
-        // Contenedor de dado ("mesa") con tamaño animado suavemente al crecer/achicarse
+        // Contenedor de dado ("mesa") con tamaño animado suavemente
         PreviaGlassCard(
             shape = RoundedCornerShape(28.dp),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 22.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 18.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -320,14 +306,16 @@ fun DiceGameScreen(
                     )
                 )
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { arenaHeightPx = it.height.toFloat().coerceAtLeast(320f) }
-            ) {
-                if (diceCount > 1 && hasRolled && !isRolling) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (effectiveCount > 1 && hasRolled && !isRolling) {
+                    val badgeText = if (currentDiceType.isPercentilePair) {
+                        val tensStr = if (activeValues[0] == 0) "00" else "${activeValues[0] * 10}"
+                        "d100: $percentileTotal ($tensStr + ${activeValues[1]})"
+                    } else {
+                        "Suma: $total (${activeValues.joinToString(" + ")})"
+                    }
                     Text(
-                        text = "Suma: $total (${activeResults.joinToString(" + ")})",
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 0.sp,
                             fontSize = 12.sp
@@ -342,54 +330,63 @@ fun DiceGameScreen(
                     )
                 }
 
-                // Dados centrados en la mesa
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        space = if (diceCount == 3) 4.dp else 16.dp,
-                        alignment = Alignment.CenterHorizontally
-                    ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (i in 0 until diceCount) {
-                        val direction = if (i % 2 == 0) 1f else -1f
-                        if (is3dMode) {
-                            val spreadX = if (isRolling && diceCount > 1) {
-                                (i - (diceCount - 1) / 2f) * 24f * liftFactor
+                if (is3dMode) {
+                    Dice3DStage(
+                        diceType = currentDiceType,
+                        diceCount = effectiveCount,
+                        targetValues = targetFaceIndices,
+                        rollTrigger = rollTrigger,
+                        accentColor = PreviaTheme.colors.accent,
+                        onDieTap = ::rollDice,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(
+                            space = if (effectiveCount == 3) 10.dp else 22.dp,
+                            alignment = Alignment.CenterHorizontally
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (i in 0 until effectiveCount) {
+                            val direction = if (i % 2 == 0) 1f else -1f
+                            if (currentDiceType.isPercentilePair) {
+                                val displayStr = if (i == 0) {
+                                    if (activeValues[0] == 0) "00" else "${activeValues[0] * 10}"
+                                } else {
+                                    activeValues[1].toString()
+                                }
+                                PolyhedralDieView(
+                                    value = activeValues[i],
+                                    sides = 10,
+                                    size = dieSize,
+                                    rotationZ = rotation2dAnim.value * direction,
+                                    scale = scale2dAnim.value,
+                                    customDisplayText = displayStr,
+                                    customLabelText = if (i == 0) "d100 (×10)" else "d100 (×1)",
+                                    onClick = ::rollDice
+                                )
                             } else {
-                                0f
+                                PolyhedralDieView(
+                                    value = activeValues[i],
+                                    sides = currentSides,
+                                    size = dieSize,
+                                    rotationZ = rotation2dAnim.value * direction,
+                                    scale = scale2dAnim.value,
+                                    usePipsForD6 = currentDiceType.isPips,
+                                    onClick = ::rollDice
+                                )
                             }
-                            Die3DView(
-                                value = values[i],
-                                sides = currentSides,
-                                size = dieSize,
-                                rotXDeg = rotX3dAnim.value,
-                                rotYDeg = rotY3dAnim.value * direction,
-                                rotZDeg = rotZ3dAnim.value * direction,
-                                throwOffsetX = spreadX,
-                                throwOffsetY = throwOffsetY,
-                                scale = scale3d,
-                                liftFactor = liftFactor,
-                                accentColor = PreviaTheme.colors.accent,
-                                onClick = ::rollDice
-                            )
-                        } else {
-                            PolyhedralDieView(
-                                value = values[i],
-                                sides = currentSides,
-                                size = dieSize,
-                                rotationZ = rotation2dAnim.value * direction,
-                                scale = scale2dAnim.value,
-                                onClick = ::rollDice
-                            )
                         }
                     }
                 }
 
                 val footerText = when {
                     isRolling -> "Lanzando..."
-                    allSame -> "✨ ¡${if (diceCount == 2) "Dobles" else "Triples"} de ${activeResults.first()}!"
-                    hasRolled -> "Resultado obtenido: ${activeResults.joinToString(" · ")}"
+                    allSame -> "✨ ¡${if (effectiveCount == 2) "Dobles" else "Triples"} de ${activeValues.first()}!"
+                    hasRolled && currentDiceType.isPercentilePair -> "Resultado obtenido: $percentileTotal"
+                    hasRolled -> "Resultado obtenido: ${activeValues.joinToString(" · ")}"
                     else -> "Toca los dados o pulsa el botón inferior"
                 }
                 Text(
@@ -406,7 +403,6 @@ fun DiceGameScreen(
             }
         }
 
-        // Reto con animación de aparición y desaparición
         AnimatedVisibility(
             visible = rulesState.enabled && !isRolling && hasRolled,
             enter = expandVertically(tween(260)) + fadeIn(tween(220)) + scaleIn(
@@ -416,7 +412,7 @@ fun DiceGameScreen(
             exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
         ) {
             DiceRulesResultSection(
-                activeResults = activeResults,
+                activeResults = evalFaces,
                 matchedRules = matchedRules,
                 onOpenRules = onOpenRulesScreen
             )
@@ -425,7 +421,7 @@ fun DiceGameScreen(
         PreviaPrimaryButton(
             text = if (isRolling) "LANZANDO..." else "LANZAR DADOS",
             icon = Icons.Rounded.Casino,
-            gradientColors = listOf(PreviaColors.Fuchsia, PreviaColors.Purple, PreviaColors.Indigo),
+            gradientColors = listOf(PreviaTheme.colors.accent, PreviaColors.Purple, PreviaColors.Indigo),
             enabled = !isRolling,
             onClick = ::rollDice
         )
@@ -433,11 +429,11 @@ fun DiceGameScreen(
 
     if (showSettingsSheet) {
         DiceSettingsBottomSheet(
-            currentSides = currentSides,
+            currentDiceType = currentDiceType,
             diceCount = diceCount,
             is3dMode = is3dMode,
             randomSingleRule = rulesState.randomSingleRule,
-            onSidesChanged = onSidesChanged,
+            onDiceTypeChanged = onDiceTypeChanged,
             onCountChanged = onCountChanged,
             onIs3dModeChanged = onIs3dModeChanged,
             onRandomSingleRuleChanged = onRandomSingleRuleChanged,

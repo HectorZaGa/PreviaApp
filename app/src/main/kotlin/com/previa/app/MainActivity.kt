@@ -58,6 +58,7 @@ import com.previa.app.data.CustomDiceRule
 import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
+import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
 import com.previa.app.ui.components.PreviaHeader
@@ -156,7 +157,7 @@ private fun PreviaRootApp(
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showRulesScreen by remember { mutableStateOf(false) }
 
-    var diceSides by remember { mutableIntStateOf(DiceRulesRepository.loadSides(context)) }
+    var diceType by remember { mutableStateOf(DiceRulesRepository.loadDiceType(context)) }
     var diceCount by remember { mutableIntStateOf(DiceRulesRepository.loadCount(context)) }
     var diceIs3dMode by remember { mutableStateOf(DiceRulesRepository.loadIs3dMode(context)) }
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
@@ -245,13 +246,14 @@ private fun PreviaRootApp(
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             DiceGameScreen(
-                                currentSides = diceSides,
+                                currentDiceType = diceType,
                                 diceCount = diceCount,
                                 is3dMode = diceIs3dMode,
                                 rulesState = rulesState,
-                                onSidesChanged = { newSides ->
-                                    diceSides = newSides
-                                    DiceRulesRepository.saveSides(context, newSides)
+                                onDiceTypeChanged = { newType ->
+                                    diceType = newType
+                                    DiceRulesRepository.saveDiceType(context, newType)
+                                    val newSides = newType.sides
                                     if (rulesState.rules.any { it.face > newSides }) {
                                         val adjusted = rulesState.rules.map { rule ->
                                             if (rule.face > newSides) rule.copy(face = newSides) else rule
@@ -355,7 +357,7 @@ private fun PreviaRootApp(
         ) {
             RulesManagementScreen(
                 themePreset = preset,
-                currentSides = diceSides,
+                currentSides = diceType.sides,
                 rulesState = rulesState,
                 recentCustomColors = settings.recentCustomColors,
                 onRecentColorAdded = { hex ->
@@ -466,8 +468,8 @@ private fun PreviaRootApp(
                                 name = payload.profileName,
                                 rules = payload.rules
                             )
-                            diceSides = payload.sides
-                            DiceRulesRepository.saveSides(context, payload.sides)
+                            diceType = DiceType.fromSides(payload.sides)
+                            DiceRulesRepository.saveDiceType(context, diceType)
                             persistRules(
                                 rulesState.copy(
                                     enabled = true,

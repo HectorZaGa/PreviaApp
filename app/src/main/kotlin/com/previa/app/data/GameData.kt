@@ -4,6 +4,38 @@ import androidx.compose.ui.graphics.Color
 import com.previa.app.ui.theme.PreviaColors
 import kotlin.math.min
 
+enum class DiceType(
+    val id: String,
+    val sides: Int,
+    val isPips: Boolean = false,
+    val isPercentilePair: Boolean = false
+) {
+    D6_PIPS("d6_pips", sides = 6, isPips = true),
+    D4("d4", sides = 4),
+    D6_NUM("d6_num", sides = 6, isPips = false),
+    D8("d8", sides = 8),
+    D10("d10", sides = 10),
+    D12("d12", sides = 12),
+    D20("d20", sides = 20),
+    D100("d100", sides = 100, isPercentilePair = true);
+
+    companion object {
+        fun fromId(id: String?): DiceType =
+            entries.firstOrNull { it.id == id } ?: D6_PIPS
+
+        fun fromSides(sides: Int): DiceType = when (sides) {
+            4 -> D4
+            6 -> D6_PIPS
+            8 -> D8
+            10 -> D10
+            12 -> D12
+            20 -> D20
+            100 -> D100
+            else -> D6_PIPS
+        }
+    }
+}
+
 enum class PreviaScreen {
     Menu,
     Dice,
