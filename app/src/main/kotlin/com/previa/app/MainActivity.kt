@@ -1,6 +1,6 @@
 package com.previa.app
 
-import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -53,9 +55,11 @@ import com.previa.app.data.AppSettingsRepository
 import com.previa.app.data.AppSettingsState
 import com.previa.app.data.AppThemeMode
 import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
 import com.previa.app.data.PreviaScreen
+import com.previa.app.data.SharedRulesPayload
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
 import com.previa.app.ui.screens.DiceGameScreen
@@ -71,9 +75,12 @@ import com.previa.app.ui.theme.PreviaTheme
 import com.previa.app.ui.theme.findPartyTheme
 
 class MainActivity : ComponentActivity() {
+    private var incomingDeepLink by mutableStateOf<SharedRulesPayload?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AppLocaleHelper.captureSystemLocaleFromConfiguration(resources.configuration)
         super.onCreate(savedInstanceState)
+        incomingDeepLink = DiceRulesRepository.decodeShareLink(intent?.data)
 
         val initialSettings = AppSettingsRepository.load(this)
 
@@ -113,6 +120,8 @@ class MainActivity : ComponentActivity() {
                 PreviaAppTheme(settings = settings) {
                     PreviaRootApp(
                         settings = settings,
+                        pendingSharedPayload = incomingDeepLink,
+                        onSharedPayloadConsumed = { incomingDeepLink = null },
                         onSettingsChanged = { updated ->
                             settings = updated
                             AppSettingsRepository.save(this@MainActivity, updated)
@@ -122,11 +131,21 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        DiceRulesRepository.decodeShareLink(intent.data)?.let {
+            incomingDeepLink = it
+        }
+    }
 }
 
 @Composable
 private fun PreviaRootApp(
     settings: AppSettingsState,
+    pendingSharedPayload: SharedRulesPayload?,
+    onSharedPayloadConsumed: () -> Unit,
     onSettingsChanged: (AppSettingsState) -> Unit
 ) {
     val context = LocalContext.current
@@ -237,7 +256,7 @@ private fun PreviaRootApp(
                                         val adjusted = rulesState.rules.map { rule ->
                                             if (rule.face > newSides) rule.copy(face = newSides) else rule
                                         }
-                                        persistRules(rulesState.copy(rules = adjusted))
+                                        persistRules(rulesState.updateActiveRules(adjusted))
                                     }
                                 },
                                 onCountChanged = { newCount ->
@@ -352,6 +371,47 @@ private fun PreviaRootApp(
                 onToggleEnabled = { enabled ->
                     persistRules(rulesState.copy(enabled = enabled))
                 },
+                onSelectProfile = { profileId ->
+                    persistRules(rulesState.copy(activeProfileId = profileId))
+                },
+                onCreateProfile = { name ->
+                    val newProfile = DiceRuleProfile(
+                        id = System.currentTimeMillis(),
+                        name = name,
+                        rules = emptyList()
+                    )
+                    persistRules(
+                        rulesState.copy(
+                            activeProfileId = newProfile.id,
+                            profiles = rulesState.profiles + newProfile
+                        )
+                    )
+                },
+                onRenameProfile = { id, newName ->
+                    persistRules(
+                        rulesState.copy(
+                            profiles = rulesState.profiles.map {
+                                if (it.id == id) it.copy(name = newName) else it
+                            }
+                        )
+                    )
+                },
+                onDeleteProfile = { id ->
+                    if (rulesState.profiles.size > 1) {
+                        val remaining = rulesState.profiles.filterNot { it.id == id }
+                        val nextActive = if (rulesState.activeProfileId == id) {
+                            remaining.first().id
+                        } else {
+                            rulesState.activeProfileId
+                        }
+                        persistRules(
+                            rulesState.copy(
+                                activeProfileId = nextActive,
+                                profiles = remaining
+                            )
+                        )
+                    }
+                },
                 onAddRule = {
                     val idx = rulesState.rules.size
                     val colorHex = DiceRulesRepository.colorToHex(
@@ -366,23 +426,68 @@ private fun PreviaRootApp(
                         colorHex = colorHex,
                         iconId = iconId
                     )
-                    persistRules(rulesState.copy(rules = rulesState.rules + created))
+                    persistRules(rulesState.updateActiveRules(rulesState.rules + created))
                     created
                 },
                 onUpdateRule = { updated ->
                     persistRules(
-                        rulesState.copy(
-                            rules = rulesState.rules.map { if (it.id == updated.id) updated else it }
+                        rulesState.updateActiveRules(
+                            rulesState.rules.map { if (it.id == updated.id) updated else it }
                         )
                     )
                 },
                 onDeleteRule = { id ->
-                    persistRules(rulesState.copy(rules = rulesState.rules.filterNot { it.id == id }))
+                    persistRules(rulesState.updateActiveRules(rulesState.rules.filterNot { it.id == id }))
                 },
                 onClearAll = {
-                    persistRules(rulesState.copy(rules = emptyList()))
+                    persistRules(rulesState.updateActiveRules(emptyList()))
                 },
                 onBack = { showRulesScreen = false }
+            )
+        }
+
+        pendingSharedPayload?.let { payload ->
+            AlertDialog(
+                onDismissRequest = onSharedPayloadConsumed,
+                containerColor = PreviaTheme.colors.sheetBackground,
+                titleContentColor = PreviaTheme.colors.textPrimary,
+                textContentColor = PreviaTheme.colors.textSecondary,
+                title = { Text("Importar perfil de reglas") },
+                text = {
+                    Text(
+                        "¿Quieres importar el perfil \"${payload.profileName}\" (${payload.rules.size} reglas, dado d${payload.sides})?"
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val importedProfile = DiceRuleProfile(
+                                id = System.currentTimeMillis(),
+                                name = payload.profileName,
+                                rules = payload.rules
+                            )
+                            diceSides = payload.sides
+                            DiceRulesRepository.saveSides(context, payload.sides)
+                            persistRules(
+                                rulesState.copy(
+                                    enabled = true,
+                                    activeProfileId = importedProfile.id,
+                                    profiles = rulesState.profiles + importedProfile
+                                )
+                            )
+                            currentScreen = PreviaScreen.Dice
+                            showRulesScreen = true
+                            onSharedPayloadConsumed()
+                        }
+                    ) {
+                        Text("Importar", color = PreviaTheme.colors.accentContent, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onSharedPayloadConsumed) {
+                        Text("Cancelar", color = PreviaTheme.colors.textMuted)
+                    }
+                }
             )
         }
 

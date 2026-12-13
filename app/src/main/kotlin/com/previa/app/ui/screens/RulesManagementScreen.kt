@@ -1,5 +1,6 @@
 package com.previa.app.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -41,7 +42,9 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
 import com.previa.app.ui.components.CustomColorPickerBottomSheet
@@ -94,16 +99,22 @@ fun RulesManagementScreen(
     recentCustomColors: List<String>,
     onRecentColorAdded: (String) -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
+    onSelectProfile: (Long) -> Unit,
+    onCreateProfile: (String) -> Unit,
+    onRenameProfile: (Long, String) -> Unit,
+    onDeleteProfile: (Long) -> Unit,
     onAddRule: () -> CustomDiceRule,
     onUpdateRule: (CustomDiceRule) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onClearAll: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var expandedRuleId by remember { mutableStateOf<Long?>(null) }
     var colorPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var iconPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var facePickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
+    var showProfilesSheet by remember { mutableStateOf(false) }
 
     val sortedRules = remember(rulesState.rules) {
         rulesState.rules.sortedBy { it.face }
@@ -166,25 +177,56 @@ fun RulesManagementScreen(
                             )
                         }
 
-                        PreviaGlassChipButton(
-                            onClick = {
-                                val created = onAddRule()
-                                expandedRuleId = created.id
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Añadir regla",
-                                tint = PreviaTheme.colors.accentContent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Añadir",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
+                            IconButton(
+                                onClick = {
+                                    val link = DiceRulesRepository.encodeShareLink(
+                                        profile = rulesState.activeProfile,
+                                        sides = currentSides
+                                    )
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "¡Juega con mi perfil de reglas \"${rulesState.activeProfile.name}\" en PreviaApp!\n\n$link"
+                                        )
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(sendIntent, "Compartir reglas de PreviaApp")
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Compartir reglas",
+                                    tint = PreviaTheme.colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                            )
+                            }
+
+                            PreviaGlassChipButton(
+                                onClick = {
+                                    val created = onAddRule()
+                                    expandedRuleId = created.id
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Añadir regla",
+                                    tint = PreviaTheme.colors.accentContent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Añadir",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(color = PreviaTheme.colors.cardBorder)
@@ -198,6 +240,58 @@ fun RulesManagementScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Selector de perfil de reglas guardado
+                PreviaGlassCard(
+                    onClick = { showProfilesSheet = true },
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderSpecial,
+                                contentDescription = null,
+                                tint = PreviaTheme.colors.accentContent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "PERFIL DE REGLAS",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = PreviaTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = rulesState.activeProfile.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = PreviaTheme.colors.textPrimary
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${rulesState.profiles.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                color = PreviaTheme.colors.accentContent
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Cambiar perfil",
+                                tint = PreviaTheme.colors.textMuted
+                            )
+                        }
+                    }
+                }
+
                 PreviaGlassCard(
                     shape = RoundedCornerShape(18.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
@@ -245,7 +339,59 @@ fun RulesManagementScreen(
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        PreviaGlassCard(
+                        // Selector de perfil de reglas guardado
+                PreviaGlassCard(
+                    onClick = { showProfilesSheet = true },
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderSpecial,
+                                contentDescription = null,
+                                tint = PreviaTheme.colors.accentContent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "PERFIL DE REGLAS",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = PreviaTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = rulesState.activeProfile.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = PreviaTheme.colors.textPrimary
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${rulesState.profiles.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                color = PreviaTheme.colors.accentContent
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Cambiar perfil",
+                                tint = PreviaTheme.colors.textMuted
+                            )
+                        }
+                    }
+                }
+
+                PreviaGlassCard(
                             shape = RoundedCornerShape(24.dp),
                             contentPadding = PaddingValues(28.dp)
                         ) {
@@ -387,6 +533,25 @@ fun RulesManagementScreen(
                 iconPickerRule = null
             },
             onDismiss = { iconPickerRule = null }
+        )
+    }
+
+    if (showProfilesSheet) {
+        RuleProfilesBottomSheet(
+            profiles = rulesState.profiles,
+            activeProfileId = rulesState.activeProfile.id,
+            onSelectProfile = { id ->
+                expandedRuleId = null
+                onSelectProfile(id)
+                showProfilesSheet = false
+            },
+            onCreateProfile = { name ->
+                expandedRuleId = null
+                onCreateProfile(name)
+            },
+            onRenameProfile = onRenameProfile,
+            onDeleteProfile = onDeleteProfile,
+            onDismiss = { showProfilesSheet = false }
         )
     }
 }
@@ -728,6 +893,192 @@ private fun FacePickerBottomSheet(
                             color = if (selected) AccentContrastUtils.pickContrastingOnColor(accentColor)
                             else PreviaTheme.colors.textPrimary
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RuleProfilesBottomSheet(
+    profiles: List<DiceRuleProfile>,
+    activeProfileId: Long,
+    onSelectProfile: (Long) -> Unit,
+    onCreateProfile: (String) -> Unit,
+    onRenameProfile: (Long, String) -> Unit,
+    onDeleteProfile: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var newName by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var editingText by remember { mutableStateOf("") }
+    val accent = PreviaTheme.colors.accentContent
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accent,
+        unfocusedBorderColor = PreviaTheme.colors.cardBorder,
+        focusedTextColor = PreviaTheme.colors.textPrimary,
+        unfocusedTextColor = PreviaTheme.colors.textPrimary,
+        focusedContainerColor = PreviaTheme.colors.buttonSurface,
+        unfocusedContainerColor = PreviaTheme.colors.buttonSurface,
+        cursorColor = accent
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PreviaTheme.colors.sheetBackground,
+        contentColor = PreviaTheme.colors.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Perfiles de reglas",
+                style = MaterialTheme.typography.titleLarge,
+                color = PreviaTheme.colors.textPrimary
+            )
+
+            // Crear nuevo perfil
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    placeholder = {
+                        Text("Nombre del nuevo perfil...", color = PreviaTheme.colors.textMuted, fontSize = 13.sp)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                PreviaGlassChipButton(
+                    onClick = {
+                        val trimmed = newName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onCreateProfile(trimmed)
+                            newName = ""
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Crear perfil",
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Crear",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 300.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(profiles, key = { it.id }) { profile ->
+                    val selected = profile.id == activeProfileId
+                    val isEditing = editingId == profile.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) PreviaTheme.colors.accentSoft
+                                else PreviaTheme.colors.buttonSurface
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) accent else PreviaTheme.colors.cardBorder,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable(enabled = !isEditing) { onSelectProfile(profile.id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        if (isEditing) {
+                            OutlinedTextField(
+                                value = editingText,
+                                onValueChange = { editingText = it },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    val trimmed = editingText.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        onRenameProfile(profile.id, trimmed)
+                                    }
+                                    editingId = null
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Confirmar", tint = PreviaColors.Emerald)
+                            }
+                        } else {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) accent else PreviaTheme.colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${profile.rules.size} ${if (profile.rules.size == 1) "regla" else "reglas"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Normal,
+                                        letterSpacing = 0.sp
+                                    ),
+                                    color = PreviaTheme.colors.textMuted
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        editingId = profile.id
+                                        editingText = profile.name
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Renombrar",
+                                        tint = EditIconBlue,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                if (profiles.size > 1) {
+                                    IconButton(onClick = { onDeleteProfile(profile.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Eliminar perfil",
+                                            tint = Color(0xFFFDA4AF),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

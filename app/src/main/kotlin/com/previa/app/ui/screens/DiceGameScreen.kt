@@ -116,8 +116,8 @@ fun DiceGameScreen(
 
     // Animaciones 3D: progreso del lanzamiento desde abajo hacia el centro (0f..1f)
     val throw3dAnim = remember { Animatable(1f) }
-    val rotX3dAnim = remember { Animatable(14f) }
-    val rotY3dAnim = remember { Animatable(-14f) }
+    val rotX3dAnim = remember { Animatable(22f) }
+    val rotY3dAnim = remember { Animatable(-28f) }
     val rotZ3dAnim = remember { Animatable(0f) }
 
     val activeResults = values.take(diceCount)
@@ -153,20 +153,20 @@ fun DiceGameScreen(
                     )
                 }
                 launch {
-                    rotX3dAnim.snapTo(14f)
+                    rotX3dAnim.snapTo(22f)
                     rotX3dAnim.animateTo(
-                        targetValue = 374f,
+                        targetValue = 382f,
                         animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
                     )
-                    rotX3dAnim.snapTo(14f)
+                    rotX3dAnim.snapTo(22f)
                 }
                 launch {
-                    rotY3dAnim.snapTo(-14f)
+                    rotY3dAnim.snapTo(-28f)
                     rotY3dAnim.animateTo(
-                        targetValue = 346f,
+                        targetValue = 332f,
                         animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
                     )
-                    rotY3dAnim.snapTo(-14f)
+                    rotY3dAnim.snapTo(-28f)
                 }
                 launch {
                     rotZ3dAnim.snapTo(0f)

@@ -1,27 +1,37 @@
 package com.previa.app.data
 
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.CrisisAlert
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FrontHand
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.LocalBar
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlife
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsBar
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwipeUp
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material.icons.rounded.WineBar
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.ui.graphics.Color
@@ -51,10 +61,40 @@ data class CustomDiceRule(
     val iconId: String
 )
 
+data class DiceRuleProfile(
+    val id: Long,
+    val name: String,
+    val rules: List<CustomDiceRule>
+)
+
 data class DiceRulesState(
     val enabled: Boolean = false,
     val randomSingleRule: Boolean = false,
-    val rules: List<CustomDiceRule> = emptyList()
+    val activeProfileId: Long = 1L,
+    val profiles: List<DiceRuleProfile> = listOf(
+        DiceRuleProfile(id = 1L, name = "Previa Clásica", rules = emptyList())
+    )
+) {
+    val activeProfile: DiceRuleProfile
+        get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
+
+    val rules: List<CustomDiceRule>
+        get() = activeProfile.rules
+
+    fun updateActiveRules(newRules: List<CustomDiceRule>): DiceRulesState {
+        val targetId = activeProfile.id
+        return copy(
+            profiles = profiles.map { p ->
+                if (p.id == targetId) p.copy(rules = newRules) else p
+            }
+        )
+    }
+}
+
+data class SharedRulesPayload(
+    val profileName: String,
+    val sides: Int,
+    val rules: List<CustomDiceRule>
 )
 
 object DiceRulesRepository {
@@ -96,7 +136,16 @@ object DiceRulesRepository {
         DiceRuleIcon("party", "Fiesta", Icons.Rounded.Celebration),
         DiceRuleIcon("music", "Música", Icons.Rounded.MusicNote),
         DiceRuleIcon("nightlife", "Club", Icons.Rounded.Nightlife),
-        DiceRuleIcon("thumb", "Reto", Icons.Rounded.ThumbUp)
+        DiceRuleIcon("thumb", "Reto", Icons.Rounded.ThumbUp),
+        // Nuevos iconos solicitados
+        DiceRuleIcon("front_hand", "Alto", Icons.Rounded.FrontHand),
+        DiceRuleIcon("waving_hand", "Saludo", Icons.Rounded.WavingHand),
+        DiceRuleIcon("gesture", "Gesto", Icons.Rounded.Gesture),
+        DiceRuleIcon("swipe_up", "Subir", Icons.Rounded.SwipeUp),
+        DiceRuleIcon("crisis_alert", "Emergencia", Icons.Rounded.CrisisAlert),
+        DiceRuleIcon("podcasts", "Podcast", Icons.Rounded.Podcasts),
+        DiceRuleIcon("hourglass_empty", "Tiempo", Icons.Rounded.HourglassEmpty),
+        DiceRuleIcon("record_voice_over", "Hablar", Icons.Rounded.RecordVoiceOver)
     )
 
     fun colorToHex(color: Color): String {
@@ -156,46 +205,30 @@ object DiceRulesRepository {
             .putBoolean(KEY_IS_3D, is3d).apply()
     }
 
-    fun loadRules(context: Context): DiceRulesState {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_RULES_JSON, null) ?: return DiceRulesState()
-
-        return try {
-            val root = JSONObject(raw)
-            val enabled = root.optBoolean("enabled", false)
-            val randomSingle = root.optBoolean("randomSingleRule", false)
-            val arr = root.optJSONArray("rules") ?: JSONArray()
-            val rules = buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val rawColor = obj.optString("colorHex", "")
-                        .ifBlank { obj.optString("color", colorToHex(RULE_COLORS.first().color)) }
-                    add(
-                        CustomDiceRule(
-                            id = obj.optLong("id", System.currentTimeMillis() + i),
-                            face = obj.optInt("face", 1).coerceAtLeast(1),
-                            title = obj.optString("title", ""),
-                            description = obj.optString("desc", ""),
-                            colorHex = colorToHex(parseColor(rawColor)),
-                            iconId = obj.optString("icon", RULE_ICONS.first().id)
-                        )
+    private fun parseRulesArray(arr: JSONArray?): List<CustomDiceRule> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawColor = obj.optString("colorHex", "")
+                    .ifBlank { obj.optString("color", colorToHex(RULE_COLORS.first().color)) }
+                add(
+                    CustomDiceRule(
+                        id = obj.optLong("id", System.currentTimeMillis() + i),
+                        face = obj.optInt("face", 1).coerceAtLeast(1),
+                        title = obj.optString("title", ""),
+                        description = obj.optString("desc", ""),
+                        colorHex = colorToHex(parseColor(rawColor)),
+                        iconId = obj.optString("icon", RULE_ICONS.first().id)
                     )
-                }
+                )
             }
-            DiceRulesState(
-                enabled = enabled,
-                randomSingleRule = randomSingle,
-                rules = rules
-            )
-        } catch (_: Exception) {
-            DiceRulesState()
         }
     }
 
-    fun saveRules(context: Context, state: DiceRulesState) {
-        val arr = JSONArray()
-        state.rules.forEach { rule ->
-            arr.put(
+    private fun rulesToArray(rules: List<CustomDiceRule>): JSONArray = JSONArray().apply {
+        rules.forEach { rule ->
+            put(
                 JSONObject().apply {
                     put("id", rule.id)
                     put("face", rule.face)
@@ -206,13 +239,106 @@ object DiceRulesRepository {
                 }
             )
         }
+    }
+
+    fun loadRules(context: Context): DiceRulesState {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_RULES_JSON, null) ?: return DiceRulesState()
+
+        return try {
+            val root = JSONObject(raw)
+            val enabled = root.optBoolean("enabled", false)
+            val randomSingle = root.optBoolean("randomSingleRule", false)
+            val profilesArr = root.optJSONArray("profiles")
+
+            if (profilesArr != null && profilesArr.length() > 0) {
+                val profiles = buildList {
+                    for (i in 0 until profilesArr.length()) {
+                        val pObj = profilesArr.optJSONObject(i) ?: continue
+                        add(
+                            DiceRuleProfile(
+                                id = pObj.optLong("id", (i + 1).toLong()),
+                                name = pObj.optString("name", "Perfil ${i + 1}"),
+                                rules = parseRulesArray(pObj.optJSONArray("rules"))
+                            )
+                        )
+                    }
+                }.ifEmpty { listOf(DiceRuleProfile(1L, "Previa Clásica", emptyList())) }
+
+                val activeId = root.optLong("activeProfileId", profiles.first().id)
+                DiceRulesState(
+                    enabled = enabled,
+                    randomSingleRule = randomSingle,
+                    activeProfileId = activeId,
+                    profiles = profiles
+                )
+            } else {
+                // Migración limpia desde formato sin perfiles
+                val legacyRules = parseRulesArray(root.optJSONArray("rules"))
+                DiceRulesState(
+                    enabled = enabled,
+                    randomSingleRule = randomSingle,
+                    activeProfileId = 1L,
+                    profiles = listOf(DiceRuleProfile(1L, "Previa Clásica", legacyRules))
+                )
+            }
+        } catch (_: Exception) {
+            DiceRulesState()
+        }
+    }
+
+    fun saveRules(context: Context, state: DiceRulesState) {
+        val profilesArr = JSONArray().apply {
+            state.profiles.forEach { profile ->
+                put(
+                    JSONObject().apply {
+                        put("id", profile.id)
+                        put("name", profile.name)
+                        put("rules", rulesToArray(profile.rules))
+                    }
+                )
+            }
+        }
         val root = JSONObject().apply {
             put("enabled", state.enabled)
             put("randomSingleRule", state.randomSingleRule)
-            put("rules", arr)
+            put("activeProfileId", state.activeProfileId)
+            put("profiles", profilesArr)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_RULES_JSON, root.toString())
             .apply()
+    }
+
+    fun encodeShareLink(profile: DiceRuleProfile, sides: Int): String {
+        val json = JSONObject().apply {
+            put("v", 1)
+            put("name", profile.name)
+            put("sides", sides)
+            put("rules", rulesToArray(profile.rules))
+        }.toString()
+        val encoded = Base64.encodeToString(
+            json.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "previaapp://rules?p=$encoded"
+    }
+
+    fun decodeShareLink(uri: Uri?): SharedRulesPayload? {
+        if (uri == null) return null
+        if (uri.scheme != "previaapp" || uri.host != "rules") return null
+        val encoded = uri.getQueryParameter("p") ?: return null
+        return try {
+            val bytes = Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+            val name = obj.optString("name", "Perfil compartido").ifBlank { "Perfil compartido" }
+            val sides = obj.optInt("sides", 6).let { if (it in GameData.DICE_SIDES) it else 6 }
+            val rules = parseRulesArray(obj.optJSONArray("rules")).mapIndexed { idx, r ->
+                r.copy(id = System.currentTimeMillis() + idx, face = r.face.coerceIn(1, sides))
+            }
+            SharedRulesPayload(profileName = name, sides = sides, rules = rules)
+        } catch (_: Exception) {
+            null
+        }
     }
 }
