@@ -1,6 +1,7 @@
 package com.previa.app.gl
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -8,7 +9,7 @@ import kotlin.math.sqrt
 data class DiceMesh(
     val vertexData: FloatArray, // interleaved: x, y, z, nx, ny, nz, u, v (8 floats per vertex)
     val vertexCount: Int,
-    val faceNormals: List<FloatArray> // normal unitaria por cada cara (0..sides-1) -> valor (1..sides)
+    val faceNormals: List<FloatArray>
 )
 
 object DiceMeshBuilder {
@@ -28,11 +29,12 @@ object DiceMeshBuilder {
         val r = index / cols
         val padU = 0.02f / cols
         val padV = 0.02f / rows
-        val u0 = c.toFloat() / cols + padU
-        val u1 = (c + 1).toFloat() / cols - padU
-        val v0 = r.toFloat() / rows + padV
-        val v1 = (r + 1).toFloat() / rows - padV
-        return floatArrayOf(u0, v0, u1, v1)
+        return floatArrayOf(
+            c.toFloat() / cols + padU,
+            r.toFloat() / rows + padV,
+            (c + 1).toFloat() / cols - padU,
+            (r + 1).toFloat() / rows - padV
+        )
     }
 
     private fun addTri(
@@ -57,6 +59,9 @@ object DiceMeshBuilder {
         a[0] * b[1] - a[1] * b[0]
     )
 
+    private fun dot(a: FloatArray, b: FloatArray): Float =
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
     private fun sub(a: FloatArray, b: FloatArray): FloatArray =
         floatArrayOf(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
@@ -64,18 +69,64 @@ object DiceMeshBuilder {
         norm(cross(sub(b, a), sub(c, a)))
 
     /**
-     * Cubo d6 con bordes biselados/redondeados reales (estilo dado marfil de referencia).
-     * 6 caras (atlas 3x2) + 12 biseles de arista + 8 esquinas.
+     * Proyecta los vértices de cualquier cara plana en un sistema ortonormal (right, up) sobre la cara
+     * para garantizar que el número en la textura quede siempre centrado y derecho.
      */
+    private fun projectPolygonFace(
+        out: MutableList<Float>,
+        pts: List<FloatArray>,
+        n: FloatArray,
+        uvBounds: FloatArray,
+        scaleFill: Float = 0.44f
+    ) {
+        val cx = pts.fold(0f) { acc, p -> acc + p[0] } / pts.size
+        val cy = pts.fold(0f) { acc, p -> acc + p[1] } / pts.size
+        val cz = pts.fold(0f) { acc, p -> acc + p[2] } / pts.size
+        val center = floatArrayOf(cx, cy, cz)
+
+        // Base ortonormal estable sobre la cara
+        val refUp = if (abs(n[1]) > 0.92f) floatArrayOf(0f, 0f, -1f) else floatArrayOf(0f, 1f, 0f)
+        val right = norm(cross(refUp, n))
+        val up = norm(cross(n, right))
+
+        var maxExtent = 0.001f
+        val localCoords = pts.map { p ->
+            val d = sub(p, center)
+            val lx = dot(d, right)
+            val ly = dot(d, up)
+            maxExtent = maxOf(maxExtent, abs(lx), abs(ly))
+            lx to ly
+        }
+
+        val u0 = uvBounds[0]; val v0 = uvBounds[1]; val u1 = uvBounds[2]; val v1 = uvBounds[3]
+        val uMid = (u0 + u1) * 0.5f
+        val vMid = (v0 + v1) * 0.5f
+        val uSpan = (u1 - u0) * scaleFill / maxExtent
+        val vSpan = (v1 - v0) * scaleFill / maxExtent
+
+        val uvs = localCoords.map { (lx, ly) ->
+            (uMid + lx * uSpan) to (vMid - ly * vSpan)
+        }
+
+        // Triangular en abanico desde el centro hacia afuera respetando winding CCW
+        val uvCenter = uMid to vMid
+        for (i in pts.indices) {
+            val next = (i + 1) % pts.size
+            val triN = faceNormal(center, pts[i], pts[next])
+            if (dot(triN, n) >= 0f) {
+                addTri(out, center, pts[i], pts[next], n, n, n, uvCenter, uvs[i], uvs[next])
+            } else {
+                addTri(out, center, pts[next], pts[i], n, n, n, uvCenter, uvs[next], uvs[i])
+            }
+        }
+    }
+
     private fun buildRoundedCube(): DiceMesh {
-        val out = ArrayList<Float>(1600)
+        val out = ArrayList<Float>(1800)
         val normals = ArrayList<FloatArray>(6)
         val inner = 0.78f
         val outer = 1.0f
 
-        // 6 direcciones: Front(+Z), Back(-Z), Top(+Y), Bottom(-Y), Right(+X), Left(-X)
-        // Valores opuestos suman 7: 1(+Z), 6(-Z), 2(+Y), 5(-Y), 3(+X), 4(-X)
-        // Ordenado en faceNormals para que índice 0..5 corresponda a valores 1..6:
         data class CubeFaceDef(
             val valueIdx: Int,
             val n: FloatArray,
@@ -84,12 +135,12 @@ object DiceMeshBuilder {
         )
 
         val defs = listOf(
-            CubeFaceDef(0, floatArrayOf(0f, 0f, 1f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f)),   // 1
-            CubeFaceDef(1, floatArrayOf(0f, 1f, 0f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, -1f)),  // 2
-            CubeFaceDef(2, floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, -1f), floatArrayOf(0f, 1f, 0f)),  // 3
-            CubeFaceDef(3, floatArrayOf(-1f, 0f, 0f), floatArrayOf(0f, 0f, 1f), floatArrayOf(0f, 1f, 0f)),  // 4
-            CubeFaceDef(4, floatArrayOf(0f, -1f, 0f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, 1f)),  // 5
-            CubeFaceDef(5, floatArrayOf(0f, 0f, -1f), floatArrayOf(-1f, 0f, 0f), floatArrayOf(0f, 1f, 0f))  // 6
+            CubeFaceDef(0, floatArrayOf(0f, 0f, 1f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f)),
+            CubeFaceDef(1, floatArrayOf(0f, 1f, 0f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, -1f)),
+            CubeFaceDef(2, floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, -1f), floatArrayOf(0f, 1f, 0f)),
+            CubeFaceDef(3, floatArrayOf(-1f, 0f, 0f), floatArrayOf(0f, 0f, 1f), floatArrayOf(0f, 1f, 0f)),
+            CubeFaceDef(4, floatArrayOf(0f, -1f, 0f), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 0f, 1f)),
+            CubeFaceDef(5, floatArrayOf(0f, 0f, -1f), floatArrayOf(-1f, 0f, 0f), floatArrayOf(0f, 1f, 0f))
         )
 
         fun pt(n: FloatArray, r: FloatArray, u: FloatArray, rx: Float, uy: Float, nz: Float): FloatArray =
@@ -99,9 +150,9 @@ object DiceMeshBuilder {
                 n[2] * nz + r[2] * rx + u[2] * uy
             )
 
-        // Caras principales + biseles hacia afuera
-        val bevelUv = atlasCell(0, 3, 2)
-        val blankUv = bevelUv[0] + 0.02f to bevelUv[1] + 0.02f
+        // Esquina limpia de celda 0 para biseles (sin tocar ningún pip ni número)
+        val bevelCell = atlasCell(0, 3, 2)
+        val blankUv = (bevelCell[0] + 0.01f) to (bevelCell[1] + 0.01f)
 
         for (def in defs) {
             normals.add(def.n)
@@ -113,75 +164,62 @@ object DiceMeshBuilder {
             val br = pt(def.n, def.right, def.up, inner, -inner, outer)
             val bl = pt(def.n, def.right, def.up, -inner, -inner, outer)
 
-            // Cara plana principal
             addTri(out, tl, bl, br, def.n, def.n, def.n, u0 to v0, u0 to v1, u1 to v1)
             addTri(out, tl, br, tr, def.n, def.n, def.n, u0 to v0, u1 to v1, u1 to v0)
 
-            // 4 tiras de bisel alrededor de la cara hacia las aristas redondeadas
             val mid = (inner + outer) * 0.5f
-            val btl = pt(def.n, def.right, def.up, -mid, mid, (outer + inner) * 0.5f)
-            val btr = pt(def.n, def.right, def.up, mid, mid, (outer + inner) * 0.5f)
-            val bbr = pt(def.n, def.right, def.up, mid, -mid, (outer + inner) * 0.5f)
-            val bbl = pt(def.n, def.right, def.up, -mid, -mid, (outer + inner) * 0.5f)
+            val nzMid = (outer + inner) * 0.5f
+            val btl = pt(def.n, def.right, def.up, -mid, mid, nzMid)
+            val btr = pt(def.n, def.right, def.up, mid, mid, nzMid)
+            val bbr = pt(def.n, def.right, def.up, mid, -mid, nzMid)
+            val bbl = pt(def.n, def.right, def.up, -mid, -mid, nzMid)
 
             val ntl = norm(btl); val ntr = norm(btr); val nbr = norm(bbr); val nbl = norm(bbl)
 
-            // Top bevel
             addTri(out, btl, tl, tr, ntl, def.n, def.n, blankUv, blankUv, blankUv)
             addTri(out, btl, tr, btr, ntl, def.n, ntr, blankUv, blankUv, blankUv)
-            // Right bevel
             addTri(out, tr, br, bbr, def.n, def.n, nbr, blankUv, blankUv, blankUv)
             addTri(out, tr, bbr, btr, def.n, nbr, ntr, blankUv, blankUv, blankUv)
-            // Bottom bevel
             addTri(out, bl, bbl, bbr, def.n, nbl, nbr, blankUv, blankUv, blankUv)
             addTri(out, bl, bbr, br, def.n, nbr, def.n, blankUv, blankUv, blankUv)
-            // Left bevel
             addTri(out, btl, bbl, bl, ntl, nbl, def.n, blankUv, blankUv, blankUv)
             addTri(out, btl, bl, tl, ntl, def.n, def.n, blankUv, blankUv, blankUv)
         }
 
-        // 12 puentes de arista entre caras adyacentes + 8 esquinas
         val edgePairs = listOf(
             intArrayOf(1, 1, 1), intArrayOf(-1, 1, 1), intArrayOf(-1, -1, 1), intArrayOf(1, -1, 1),
             intArrayOf(1, 1, -1), intArrayOf(-1, 1, -1), intArrayOf(-1, -1, -1), intArrayOf(1, -1, -1)
         )
-        // Triángulos de esquina suaves
         for (c in edgePairs) {
             val sx = c[0].toFloat(); val sy = c[1].toFloat(); val sz = c[2].toFloat()
             val px = floatArrayOf(sx * outer, sy * inner, sz * inner)
             val py = floatArrayOf(sx * inner, sy * outer, sz * inner)
             val pz = floatArrayOf(sx * inner, sy * inner, sz * outer)
-            val n = norm(floatArrayOf(sx, sy, sz))
-            val sign = sx * sy * sz
-            if (sign > 0) {
+            if (sx * sy * sz > 0) {
                 addTri(out, px, py, pz, norm(px), norm(py), norm(pz), blankUv, blankUv, blankUv)
             } else {
                 addTri(out, px, pz, py, norm(px), norm(pz), norm(py), blankUv, blankUv, blankUv)
             }
         }
 
-        // Puentes de arista (12 aristas)
         fun addEdgeStrip(a1: FloatArray, a2: FloatArray, b1: FloatArray, b2: FloatArray) {
             addTri(out, a1, a2, b2, norm(a1), norm(a2), norm(b2), blankUv, blankUv, blankUv)
             addTri(out, a1, b2, b1, norm(a1), norm(b2), norm(b1), blankUv, blankUv, blankUv)
         }
         for (s1 in listOf(-1f, 1f)) {
             for (s2 in listOf(-1f, 1f)) {
-                // Aristas paralelas a X
                 val xA1 = floatArrayOf(-inner, s1 * outer, s2 * inner)
                 val xA2 = floatArrayOf(inner, s1 * outer, s2 * inner)
                 val xB1 = floatArrayOf(-inner, s1 * inner, s2 * outer)
                 val xB2 = floatArrayOf(inner, s1 * inner, s2 * outer)
                 if (s1 * s2 > 0) addEdgeStrip(xA1, xA2, xB1, xB2) else addEdgeStrip(xB1, xB2, xA1, xA2)
 
-                // Aristas paralelas a Y
                 val yA1 = floatArrayOf(s1 * outer, -inner, s2 * inner)
                 val yA2 = floatArrayOf(s1 * outer, inner, s2 * inner)
                 val yB1 = floatArrayOf(s1 * inner, -inner, s2 * outer)
                 val yB2 = floatArrayOf(s1 * inner, inner, s2 * outer)
                 if (s1 * s2 < 0) addEdgeStrip(yA1, yA2, yB1, yB2) else addEdgeStrip(yB1, yB2, yA1, yA2)
 
-                // Aristas paralelas a Z
                 val zA1 = floatArrayOf(s1 * outer, s2 * inner, -inner)
                 val zA2 = floatArrayOf(s1 * outer, s2 * inner, inner)
                 val zB1 = floatArrayOf(s1 * inner, s2 * outer, -inner)
@@ -211,11 +249,10 @@ object DiceMeshBuilder {
         val normals = ArrayList<FloatArray>(4)
         for (i in faces.indices) {
             val f = faces[i]
-            val n = faceNormal(v[f[0]], v[f[1]], v[f[2]])
+            val pts = listOf(v[f[0]], v[f[1]], v[f[2]])
+            val n = faceNormal(pts[0], pts[1], pts[2])
             normals.add(n)
-            val uv = atlasCell(i, 2, 2)
-            val cx = (uv[0] + uv[2]) * 0.5f
-            addTri(out, v[f[0]], v[f[1]], v[f[2]], n, n, n, cx to uv[1], uv[0] to uv[3], uv[2] to uv[3])
+            projectPolygonFace(out, pts, n, atlasCell(i, 2, 2), scaleFill = 0.36f)
         }
         return DiceMesh(out.toFloatArray(), out.size / 8, normals)
     }
@@ -237,18 +274,14 @@ object DiceMeshBuilder {
         val normals = ArrayList<FloatArray>(8)
         for (i in faces.indices) {
             val f = faces[i]
-            val n = faceNormal(v[f[0]], v[f[1]], v[f[2]])
+            val pts = listOf(v[f[0]], v[f[1]], v[f[2]])
+            val n = faceNormal(pts[0], pts[1], pts[2])
             normals.add(n)
-            val uv = atlasCell(i, 4, 2)
-            val cx = (uv[0] + uv[2]) * 0.5f
-            addTri(out, v[f[0]], v[f[1]], v[f[2]], n, n, n, cx to uv[1], uv[0] to uv[3], uv[2] to uv[3])
+            projectPolygonFace(out, pts, n, atlasCell(i, 4, 2), scaleFill = 0.38f)
         }
         return DiceMesh(out.toFloatArray(), out.size / 8, normals)
     }
 
-    /**
-     * Trapezoedro pentagonal real (10 caras en forma de cometa, igual que d10 y d100 físicos).
-     */
     private fun buildPentagonalTrapezohedron(): DiceMesh {
         val top = floatArrayOf(0f, 1.24f, 0f)
         val bot = floatArrayOf(0f, -1.24f, 0f)
@@ -263,27 +296,17 @@ object DiceMeshBuilder {
         val out = ArrayList<Float>()
         val normals = ArrayList<FloatArray>(10)
         for (i in 0 until 10) {
-            val uv = atlasCell(i, 5, 2)
-            val uMid = (uv[0] + uv[2]) * 0.5f
-            val vMid = (uv[1] + uv[3]) * 0.5f
-
-            if (i % 2 == 0) {
-                val pPrev = ring[(i + 9) % 10]
-                val pCurr = ring[i]
-                val pNext = ring[(i + 1) % 10]
-                val n = faceNormal(top, pNext, pCurr)
-                normals.add(n)
-                addTri(out, top, pNext, pCurr, n, n, n, uMid to uv[1], uv[0] to vMid, uMid to uv[3])
-                addTri(out, top, pCurr, pPrev, n, n, n, uMid to uv[1], uMid to uv[3], uv[2] to vMid)
+            val pPrev = ring[(i + 9) % 10]
+            val pCurr = ring[i]
+            val pNext = ring[(i + 1) % 10]
+            val pts = if (i % 2 == 0) {
+                listOf(top, pNext, pCurr, pPrev)
             } else {
-                val pPrev = ring[(i + 9) % 10]
-                val pCurr = ring[i]
-                val pNext = ring[(i + 1) % 10]
-                val n = faceNormal(bot, pCurr, pNext)
-                normals.add(n)
-                addTri(out, bot, pCurr, pNext, n, n, n, uMid to uv[1], uMid to uv[3], uv[2] to vMid)
-                addTri(out, bot, pPrev, pCurr, n, n, n, uMid to uv[1], uv[0] to vMid, uMid to uv[3])
+                listOf(bot, pPrev, pCurr, pNext)
             }
+            val n = faceNormal(pts[0], pts[1], pts[2])
+            normals.add(n)
+            projectPolygonFace(out, pts, n, atlasCell(i, 5, 2), scaleFill = 0.40f)
         }
         return DiceMesh(out.toFloatArray(), out.size / 8, normals)
     }
@@ -323,34 +346,15 @@ object DiceMeshBuilder {
         val normals = ArrayList<FloatArray>(12)
         for (i in pentFaces.indices) {
             val f = pentFaces[i]
+            val pts = f.map { raw[it] }
             val c = floatArrayOf(
-                (raw[f[0]][0] + raw[f[1]][0] + raw[f[2]][0] + raw[f[3]][0] + raw[f[4]][0]) / 5f,
-                (raw[f[0]][1] + raw[f[1]][1] + raw[f[2]][1] + raw[f[3]][1] + raw[f[4]][1]) / 5f,
-                (raw[f[0]][2] + raw[f[1]][2] + raw[f[2]][2] + raw[f[3]][2] + raw[f[4]][2]) / 5f
+                pts.fold(0f) { a, p -> a + p[0] } / 5f,
+                pts.fold(0f) { a, p -> a + p[1] } / 5f,
+                pts.fold(0f) { a, p -> a + p[2] } / 5f
             )
             val n = norm(c)
             normals.add(n)
-            val uv = atlasCell(i, 4, 3)
-            val uC = (uv[0] + uv[2]) * 0.5f
-            val vC = (uv[1] + uv[3]) * 0.5f
-            val rx = (uv[2] - uv[0]) * 0.45f
-            val ry = (uv[3] - uv[1]) * 0.45f
-
-            for (k in 0 until 5) {
-                val p1 = raw[f[k]]
-                val p2 = raw[f[(k + 1) % 5]]
-                val a1 = (2.0 * PI * k / 5.0 - PI / 2.0).toFloat()
-                val a2 = (2.0 * PI * ((k + 1) % 5) / 5.0 - PI / 2.0).toFloat()
-                val uv1 = (uC + cos(a1) * rx) to (vC + sin(a1) * ry)
-                val uv2 = (uC + cos(a2) * rx) to (vC + sin(a2) * ry)
-                val triN = faceNormal(c, p1, p2)
-                val dot = triN[0] * n[0] + triN[1] * n[1] + triN[2] * n[2]
-                if (dot >= 0f) {
-                    addTri(out, c, p1, p2, n, n, n, uC to vC, uv1, uv2)
-                } else {
-                    addTri(out, c, p2, p1, n, n, n, uC to vC, uv2, uv1)
-                }
-            }
+            projectPolygonFace(out, pts, n, atlasCell(i, 4, 3), scaleFill = 0.42f)
         }
         return DiceMesh(out.toFloatArray(), out.size / 8, normals)
     }
@@ -377,11 +381,10 @@ object DiceMeshBuilder {
         val normals = ArrayList<FloatArray>(20)
         for (i in faces.indices) {
             val f = faces[i]
-            val n = faceNormal(v[f[0]], v[f[1]], v[f[2]])
+            val pts = listOf(v[f[0]], v[f[1]], v[f[2]])
+            val n = faceNormal(pts[0], pts[1], pts[2])
             normals.add(n)
-            val uv = atlasCell(i, 5, 4)
-            val cx = (uv[0] + uv[2]) * 0.5f
-            addTri(out, v[f[0]], v[f[1]], v[f[2]], n, n, n, cx to uv[1], uv[0] to uv[3], uv[2] to uv[3])
+            projectPolygonFace(out, pts, n, atlasCell(i, 5, 4), scaleFill = 0.38f)
         }
         return DiceMesh(out.toFloatArray(), out.size / 8, normals)
     }

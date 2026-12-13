@@ -305,7 +305,7 @@ private class DiceGLRenderer {
 
         Matrix.setLookAtM(
             viewMatrix, 0,
-            0f, -1.35f, 7.6f, // Cámara ligeramente elevada mirando hacia la mesa
+            0f, -1.65f, 8.8f, // Cámara equilibrada para que el dado no se corte al lanzar
             0f, 0f, 0f,
             0f, 1f, 0f
         )
@@ -316,7 +316,7 @@ private class DiceGLRenderer {
         viewHeight = h.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         val aspect = viewWidth.toFloat() / viewHeight.toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 38f, aspect, 1f, 30f)
+        Matrix.perspectiveM(projMatrix, 0, 36f, aspect, 1f, 30f)
     }
 
     fun rebuildMesh(type: DiceType) {
@@ -355,31 +355,31 @@ private class DiceGLRenderer {
 
         val effectiveCount = if (diceType.isPercentilePair) 2 else diceCount.coerceIn(1, 3)
         val dieScale = when (effectiveCount) {
-            1 -> 1.05f
-            2 -> 0.86f
-            else -> 0.70f
+            1 -> 0.80f
+            2 -> 0.66f
+            else -> 0.54f
         }
         val spacing = when (effectiveCount) {
             1 -> 0f
-            2 -> 2.15f
-            else -> 1.85f
+            2 -> 1.85f
+            else -> 1.55f
         }
 
         // Física de lanzamiento desde abajo hacia el centro con arco parabólico y rebote
         val easeOut = 1f - (1f - progress) * (1f - progress) * (1f - progress)
-        val startY = -4.2f
+        val startY = -3.1f
         val posY = startY * (1f - easeOut)
 
-        // Altura sobre la mesa (Z+) con doble rebote sutil al caer
+        // Altura sobre la mesa (Z+) con doble rebote sutil al caer (sin acercarse demasiado a la cámara)
         val zLift = when {
             progress >= 1f -> 0f
             progress < 0.72f -> {
                 val u = progress / 0.72f
-                sin(u * PI).toFloat() * 1.85f
+                sin(u * PI).toFloat() * 1.15f
             }
             else -> {
                 val u = (progress - 0.72f) / 0.28f
-                sin(u * PI).toFloat() * 0.38f
+                sin(u * PI).toFloat() * 0.28f
             }
         }
 
@@ -456,9 +456,10 @@ private class DiceGLRenderer {
             if (spinRemaining > 0.1f) {
                 Matrix.rotateM(modelMatrix, 0, spinRemaining * dir, 0.72f, 0.58f * dir, 0.38f)
             }
-            // Pequeña inclinación en reposo para que siempre se vean las caras laterales y profundidad 3D
-            Matrix.rotateM(modelMatrix, 0, 14f, 1f, 0f, 0f)
-            Matrix.rotateM(modelMatrix, 0, -16f * dir, 0f, 1f, 0f)
+            // Inclinación 3D en reposo para ver siempre aristas, relieve y caras laterales
+            Matrix.rotateM(modelMatrix, 0, 22f, 1f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, -26f * dir, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, 8f * dir, 0f, 0f, 1f)
 
             val aligned = FloatArray(16)
             Matrix.multiplyMM(aligned, 0, modelMatrix, 0, rotMatrix, 0)

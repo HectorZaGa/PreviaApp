@@ -8,6 +8,7 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.previa.app.data.DiceType
+import kotlin.random.Random
 
 enum class AtlasVariant {
     D6_PIPS,
@@ -64,19 +65,45 @@ object DiceTextureAtlas {
         val bmp = Bitmap.createBitmap(cols * cellSize, rows * cellSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
+        // Paleta vibrante estilo diceOfRolling / smooth-pip (contraste alto sobre el fondo oscuro)
         val bgColor = when (variant) {
-            AtlasVariant.D6_PIPS -> Color.parseColor("#EFE9DB") // Marfil realista (como imagen 1)
-            AtlasVariant.D100_TENS -> Color.parseColor("#1D3D99") // Azul zafiro (imagen 3)
-            AtlasVariant.D100_UNITS -> Color.parseColor("#B91C1C") // Rojo carmesí (imagen 3)
-            else -> blendDarkWithAccent(accentArgb)
+            AtlasVariant.D6_PIPS -> Color.parseColor("#F4EFE4")    // Marfil smooth-pip
+            AtlasVariant.D4 -> Color.parseColor("#6D28D9")         // Violeta diceOfRolling
+            AtlasVariant.D6_NUM -> Color.parseColor("#B91C1C")     // Carmesí clásico
+            AtlasVariant.D8 -> Color.parseColor("#0F766E")         // Esmeralda jade
+            AtlasVariant.D10 -> Color.parseColor("#0369A1")        // Zafiro
+            AtlasVariant.D12 -> Color.parseColor("#C2410C")        // Ámbar cobrizo
+            AtlasVariant.D20 -> blendRichAccent(accentArgb)        // Acento rico satinado
+            AtlasVariant.D100_TENS -> Color.parseColor("#1D4ED8")  // Azul zafiro
+            AtlasVariant.D100_UNITS -> Color.parseColor("#DC2626") // Rojo carmesí
         }
         canvas.drawColor(bgColor)
 
-        val textColor = when (variant) {
-            AtlasVariant.D6_PIPS -> Color.parseColor("#141418")
-            else -> Color.WHITE
+        // Textura sutil tipo mármol / resina satinada (inspirado en diceOfRolling)
+        if (variant != AtlasVariant.D6_PIPS) {
+            val marbleRng = Random(variant.ordinal * 997)
+            val swirlLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(24, 255, 255, 255)
+                style = Paint.Style.FILL
+            }
+            val swirlDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(26, 0, 0, 0)
+                style = Paint.Style.FILL
+            }
+            repeat(80) {
+                val x = marbleRng.nextFloat() * bmp.width
+                val y = marbleRng.nextFloat() * bmp.height
+                val r = 24f + marbleRng.nextFloat() * 70f
+                canvas.drawCircle(x, y, r, if (it % 2 == 0) swirlLight else swirlDark)
+            }
         }
 
+        val textColor = if (variant == AtlasVariant.D6_PIPS) Color.parseColor("#141418") else Color.WHITE
+        val textShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(120, 0, 0, 0)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
             textAlign = Paint.Align.CENTER
@@ -87,7 +114,6 @@ object DiceTextureAtlas {
             color = Color.parseColor("#141418")
             style = Paint.Style.FILL
         }
-
         val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#BDB6A4")
             style = Paint.Style.FILL
@@ -99,14 +125,14 @@ object DiceTextureAtlas {
             val left = c * cellSize.toFloat()
             val top = r * cellSize.toFloat()
 
-            // Sombreado sutil por celda para dar profundidad
+            // Sombreado radial suave por cara
             val cellGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
                     left + cellSize * 0.5f,
-                    top + cellSize * 0.45f,
-                    cellSize * 0.65f,
-                    Color.argb(30, 255, 255, 255),
-                    Color.argb(35, 0, 0, 0),
+                    top + cellSize * 0.48f,
+                    cellSize * 0.60f,
+                    Color.argb(38, 255, 255, 255),
+                    Color.argb(46, 0, 0, 0),
                     Shader.TileMode.CLAMP
                 )
             }
@@ -123,37 +149,31 @@ object DiceTextureAtlas {
                     canvas.drawCircle(px, py, radius, pipPaint)
                 }
             } else {
+                // Todos los números perfectamente centrados en la celda (proyectados por centroide de la cara)
                 val label = labels[i]
-                val isTriangle = variant == AtlasVariant.D4 || variant == AtlasVariant.D8 ||
-                    variant == AtlasVariant.D20
-                val yOffset = if (isTriangle) cellSize * 0.64f else cellSize * 0.54f
-                textPaint.textSize = when {
-                    label.length >= 2 && variant == AtlasVariant.D20 -> cellSize * 0.30f
+                val size = when {
                     label.length >= 2 -> cellSize * 0.34f
-                    isTriangle -> cellSize * 0.38f
-                    else -> cellSize * 0.46f
+                    else -> cellSize * 0.42f
                 }
+                textPaint.textSize = size
+                textShadowPaint.textSize = size
 
                 val fm = textPaint.fontMetrics
-                val centerY = yOffset - (fm.ascent + fm.descent) * 0.5f
-                canvas.drawText(label, left + cellSize * 0.5f, centerY, textPaint)
+                val centerY = top + cellSize * 0.5f - (fm.ascent + fm.descent) * 0.5f
+                val centerX = left + cellSize * 0.5f
 
-                // Subrayado para distinguir 6 y 9 (igual que dados físicos de imagen 2 y 3)
+                canvas.drawText(label, centerX + 2.5f, centerY + 3f, textShadowPaint)
+                canvas.drawText(label, centerX, centerY, textPaint)
+
                 if (label == "6" || label == "9") {
-                    val lineY = centerY + fm.descent * 0.9f
-                    val halfW = textPaint.measureText(label) * 0.35f
+                    val lineY = centerY + fm.descent * 0.85f
+                    val halfW = textPaint.measureText(label) * 0.34f
                     val underPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = textColor
                         strokeWidth = cellSize * 0.025f
                         strokeCap = Paint.Cap.ROUND
                     }
-                    canvas.drawLine(
-                        left + cellSize * 0.5f - halfW,
-                        lineY,
-                        left + cellSize * 0.5f + halfW,
-                        lineY,
-                        underPaint
-                    )
+                    canvas.drawLine(centerX - halfW, lineY, centerX + halfW, lineY, underPaint)
                 }
             }
         }
@@ -161,10 +181,10 @@ object DiceTextureAtlas {
         return bmp
     }
 
-    private fun blendDarkWithAccent(accentArgb: Int): Int {
-        val r = (Color.red(accentArgb) * 0.25f + 24f).toInt().coerceIn(0, 255)
-        val g = (Color.green(accentArgb) * 0.25f + 24f).toInt().coerceIn(0, 255)
-        val b = (Color.blue(accentArgb) * 0.25f + 34f).toInt().coerceIn(0, 255)
+    private fun blendRichAccent(accentArgb: Int): Int {
+        val r = (Color.red(accentArgb) * 0.72f + 22f).toInt().coerceIn(30, 235)
+        val g = (Color.green(accentArgb) * 0.72f + 22f).toInt().coerceIn(30, 235)
+        val b = (Color.blue(accentArgb) * 0.72f + 28f).toInt().coerceIn(30, 235)
         return Color.rgb(r, g, b)
     }
 }

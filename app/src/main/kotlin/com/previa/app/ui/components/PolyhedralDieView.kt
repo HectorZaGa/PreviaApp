@@ -290,11 +290,16 @@ fun PolyhedralDieIconBadge(
                         style = stroke
                     )
                     if (showPips) {
-                        val pipColor = if (selected) Color.White else Color.White.copy(alpha = 0.90f)
-                        D6_PIP_COORDS[6].orEmpty().forEach { (px, py) ->
+                        val pipColor = if (selected) Color.White else Color.White.copy(alpha = 0.92f)
+                        val iconPips6 = listOf(
+                            0.35f to 0.31f, 0.65f to 0.31f,
+                            0.35f to 0.50f, 0.65f to 0.50f,
+                            0.35f to 0.69f, 0.65f to 0.69f
+                        )
+                        iconPips6.forEach { (px, py) ->
                             drawCircle(
                                 color = pipColor,
-                                radius = w * 0.068f,
+                                radius = w * 0.052f,
                                 center = Offset(px * w, py * h)
                             )
                         }

@@ -292,10 +292,10 @@ fun DiceGameScreen(
             }
         }
 
-        // Contenedor de dado ("mesa") con tamaño animado suavemente
+        // Contenedor de dado ("mesa") sin padding interno para que el canvas 3D llene todo el marco redondeado
         PreviaGlassCard(
             shape = RoundedCornerShape(28.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 18.dp),
+            contentPadding = PaddingValues(0.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -307,29 +307,6 @@ fun DiceGameScreen(
                 )
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (effectiveCount > 1 && hasRolled && !isRolling) {
-                    val badgeText = if (currentDiceType.isPercentilePair) {
-                        val tensStr = if (activeValues[0] == 0) "00" else "${activeValues[0] * 10}"
-                        "d100: $percentileTotal ($tensStr + ${activeValues[1]})"
-                    } else {
-                        "Suma: $total (${activeValues.joinToString(" + ")})"
-                    }
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 0.sp,
-                            fontSize = 12.sp
-                        ),
-                        color = Color(0xFF67E8F9),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .clip(RoundedCornerShape(50))
-                            .background(PreviaColors.Cyan.copy(alpha = 0.16f))
-                            .border(1.dp, PreviaColors.Cyan.copy(alpha = 0.32f), RoundedCornerShape(50))
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-
                 if (is3dMode) {
                     Dice3DStage(
                         diceType = currentDiceType,
@@ -342,7 +319,9 @@ fun DiceGameScreen(
                     )
                 } else {
                     Row(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(
                             space = if (effectiveCount == 3) 10.dp else 22.dp,
                             alignment = Alignment.CenterHorizontally
@@ -382,6 +361,30 @@ fun DiceGameScreen(
                     }
                 }
 
+                if (effectiveCount > 1 && hasRolled && !isRolling) {
+                    val badgeText = if (currentDiceType.isPercentilePair) {
+                        val tensStr = if (activeValues[0] == 0) "00" else "${activeValues[0] * 10}"
+                        "d100: $percentileTotal ($tensStr + ${activeValues[1]})"
+                    } else {
+                        "Suma: $total (${activeValues.joinToString(" + ")})"
+                    }
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 0.sp,
+                            fontSize = 12.sp
+                        ),
+                        color = Color(0xFF67E8F9),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 16.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(PreviaColors.Cyan.copy(alpha = 0.16f))
+                            .border(1.dp, PreviaColors.Cyan.copy(alpha = 0.32f), RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+
                 val footerText = when {
                     isRolling -> "Lanzando..."
                     allSame -> "✨ ¡${if (effectiveCount == 2) "Dobles" else "Triples"} de ${activeValues.first()}!"
@@ -398,7 +401,9 @@ fun DiceGameScreen(
                     ),
                     color = if (allSame) Color(0xFFFCD34D) else PreviaTheme.colors.textMuted,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
                 )
             }
         }
