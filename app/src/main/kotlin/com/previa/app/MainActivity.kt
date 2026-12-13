@@ -398,6 +398,26 @@ private fun PreviaRootApp(
                         )
                     )
                 },
+                onDuplicateProfile = { id ->
+                    val source = rulesState.profiles.firstOrNull { it.id == id }
+                    if (source != null) {
+                        val now = System.currentTimeMillis()
+                        val copiedRules = source.rules.mapIndexed { idx, r ->
+                            r.copy(id = now + idx + 1)
+                        }
+                        val copyProfile = DiceRuleProfile(
+                            id = now,
+                            name = "${source.name} (copia)",
+                            rules = copiedRules
+                        )
+                        persistRules(
+                            rulesState.copy(
+                                activeProfileId = copyProfile.id,
+                                profiles = rulesState.profiles + copyProfile
+                            )
+                        )
+                    }
+                },
                 onDeleteProfile = { id ->
                     if (rulesState.profiles.size > 1) {
                         val remaining = rulesState.profiles.filterNot { it.id == id }
@@ -430,6 +450,11 @@ private fun PreviaRootApp(
                     )
                     persistRules(rulesState.updateActiveRules(rulesState.rules + created))
                     created
+                },
+                onDuplicateRule = { source ->
+                    val copy = source.copy(id = System.currentTimeMillis())
+                    persistRules(rulesState.updateActiveRules(rulesState.rules + copy))
+                    copy
                 },
                 onUpdateRule = { updated ->
                     persistRules(

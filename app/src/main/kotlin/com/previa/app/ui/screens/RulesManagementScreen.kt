@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
@@ -102,8 +103,10 @@ fun RulesManagementScreen(
     onSelectProfile: (Long) -> Unit,
     onCreateProfile: (String) -> Unit,
     onRenameProfile: (Long, String) -> Unit,
+    onDuplicateProfile: (Long) -> Unit,
     onDeleteProfile: (Long) -> Unit,
     onAddRule: () -> CustomDiceRule,
+    onDuplicateRule: (CustomDiceRule) -> CustomDiceRule,
     onUpdateRule: (CustomDiceRule) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onClearAll: () -> Unit,
@@ -183,19 +186,10 @@ fun RulesManagementScreen(
                         ) {
                             IconButton(
                                 onClick = {
-                                    val link = DiceRulesRepository.encodeShareLink(
+                                    shareRuleProfile(
+                                        context = context,
                                         profile = rulesState.activeProfile,
                                         sides = currentSides
-                                    )
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "¡Juega con mi perfil de reglas \"${rulesState.activeProfile.name}\" en PreviaApp!\n\n$link"
-                                        )
-                                    }
-                                    context.startActivity(
-                                        Intent.createChooser(sendIntent, "Compartir reglas de PreviaApp")
                                     )
                                 }
                             ) {
@@ -339,59 +333,7 @@ fun RulesManagementScreen(
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Selector de perfil de reglas guardado
-                PreviaGlassCard(
-                    onClick = { showProfilesSheet = true },
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderSpecial,
-                                contentDescription = null,
-                                tint = PreviaTheme.colors.accentContent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "PERFIL DE REGLAS",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = PreviaTheme.colors.textMuted
-                                )
-                                Text(
-                                    text = rulesState.activeProfile.name,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = PreviaTheme.colors.textPrimary
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "${rulesState.profiles.size}",
-                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                                color = PreviaTheme.colors.accentContent
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Cambiar perfil",
-                                tint = PreviaTheme.colors.textMuted
-                            )
-                        }
-                    }
-                }
-
-                PreviaGlassCard(
+                        PreviaGlassCard(
                             shape = RoundedCornerShape(24.dp),
                             contentPadding = PaddingValues(28.dp)
                         ) {
@@ -446,6 +388,10 @@ fun RulesManagementScreen(
                                 onConfirm = { updated ->
                                     onUpdateRule(updated)
                                     expandedRuleId = null
+                                },
+                                onDuplicate = { draft ->
+                                    val copy = onDuplicateRule(draft)
+                                    expandedRuleId = copy.id
                                 },
                                 onDelete = {
                                     if (expandedRuleId == rule.id) expandedRuleId = null
@@ -550,9 +496,41 @@ fun RulesManagementScreen(
                 onCreateProfile(name)
             },
             onRenameProfile = onRenameProfile,
+            onDuplicateProfile = { id ->
+                expandedRuleId = null
+                onDuplicateProfile(id)
+            },
+            onShareProfile = { profile ->
+                shareRuleProfile(
+                    context = context,
+                    profile = profile,
+                    sides = currentSides
+                )
+            },
             onDeleteProfile = onDeleteProfile,
             onDismiss = { showProfilesSheet = false }
         )
+    }
+}
+
+private fun shareRuleProfile(
+    context: android.content.Context,
+    profile: DiceRuleProfile,
+    sides: Int
+) {
+    runCatching {
+        val link = DiceRulesRepository.encodeShareLink(profile = profile, sides = sides)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "¡Juega con mi perfil de reglas \"${profile.name}\" en PreviaApp!\n\n$link"
+            )
+        }
+        val chooser = Intent.createChooser(sendIntent, "Compartir reglas de PreviaApp").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 }
 
@@ -562,6 +540,7 @@ private fun CollapsibleRuleCard(
     expanded: Boolean,
     onExpand: () -> Unit,
     onConfirm: (CustomDiceRule) -> Unit,
+    onDuplicate: (CustomDiceRule) -> Unit,
     onDelete: () -> Unit,
     onOpenFacePicker: (CustomDiceRule) -> Unit,
     onOpenColorPicker: (CustomDiceRule) -> Unit,
@@ -691,6 +670,14 @@ private fun CollapsibleRuleCard(
                                 contentDescription = "Confirmar cambios",
                                 tint = PreviaColors.Emerald,
                                 modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        IconButton(onClick = { onDuplicate(rule) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Duplicar regla",
+                                tint = PreviaColors.Cyan,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(onClick = onDelete) {
@@ -908,6 +895,8 @@ private fun RuleProfilesBottomSheet(
     onSelectProfile: (Long) -> Unit,
     onCreateProfile: (String) -> Unit,
     onRenameProfile: (Long, String) -> Unit,
+    onDuplicateProfile: (Long) -> Unit,
+    onShareProfile: (DiceRuleProfile) -> Unit,
     onDeleteProfile: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -947,7 +936,7 @@ private fun RuleProfilesBottomSheet(
                 color = PreviaTheme.colors.textPrimary
             )
 
-            // Crear nuevo perfil
+            // Crear nuevo perfil: botón "+" del mismo alto (56.dp) que el input
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -961,28 +950,30 @@ private fun RuleProfilesBottomSheet(
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
                     modifier = Modifier.weight(1f)
                 )
-                PreviaGlassChipButton(
-                    onClick = {
-                        val trimmed = newName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onCreateProfile(trimmed)
-                            newName = ""
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PreviaTheme.colors.buttonSurface)
+                        .border(1.dp, PreviaTheme.colors.buttonBorder, RoundedCornerShape(14.dp))
+                        .clickable {
+                            val trimmed = newName.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onCreateProfile(trimmed)
+                                newName = ""
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Crear perfil",
                         tint = accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Crear",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -1024,16 +1015,50 @@ private fun RuleProfilesBottomSheet(
                                 colors = fieldColors,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(
-                                onClick = {
-                                    val trimmed = editingText.trim()
-                                    if (trimmed.isNotEmpty()) {
-                                        onRenameProfile(profile.id, trimmed)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        val trimmed = editingText.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            onRenameProfile(profile.id, trimmed)
+                                        }
+                                        editingId = null
                                     }
-                                    editingId = null
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Confirmar",
+                                        tint = PreviaColors.Emerald
+                                    )
                                 }
-                            ) {
-                                Icon(Icons.Rounded.Check, contentDescription = "Confirmar", tint = PreviaColors.Emerald)
+                                IconButton(
+                                    onClick = {
+                                        onDuplicateProfile(profile.id)
+                                        editingId = null
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Duplicar perfil",
+                                        tint = PreviaColors.Cyan,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                if (profiles.size > 1) {
+                                    IconButton(
+                                        onClick = {
+                                            onDeleteProfile(profile.id)
+                                            editingId = null
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Eliminar perfil",
+                                            tint = Color(0xFFFDA4AF),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             Column(modifier = Modifier.weight(1f)) {
@@ -1062,20 +1087,18 @@ private fun RuleProfilesBottomSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Renombrar",
+                                        contentDescription = "Editar perfil",
                                         tint = EditIconBlue,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
-                                if (profiles.size > 1) {
-                                    IconButton(onClick = { onDeleteProfile(profile.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Eliminar perfil",
-                                            tint = Color(0xFFFDA4AF),
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
+                                IconButton(onClick = { onShareProfile(profile) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Compartir perfil",
+                                        tint = PreviaTheme.colors.textPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
                         }
