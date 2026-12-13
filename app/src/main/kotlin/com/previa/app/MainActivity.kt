@@ -1,0 +1,400 @@
+package com.previa.app
+
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.previa.app.data.AppLocaleHelper
+import com.previa.app.data.AppSettingsRepository
+import com.previa.app.data.AppSettingsState
+import com.previa.app.data.AppThemeMode
+import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceRulesRepository
+import com.previa.app.data.DiceRulesState
+import com.previa.app.data.PreviaScreen
+import com.previa.app.ui.components.PreviaHeader
+import com.previa.app.ui.components.ThemeSelectorBottomSheet
+import com.previa.app.ui.screens.DiceGameScreen
+import com.previa.app.ui.screens.HomeMenuScreen
+import com.previa.app.ui.screens.KingsCupScreen
+import com.previa.app.ui.screens.NeverHaveIEverScreen
+import com.previa.app.ui.screens.RulesManagementScreen
+import com.previa.app.ui.screens.SettingsScreen
+import com.previa.app.ui.screens.SpinBottleScreen
+import com.previa.app.ui.screens.TruthOrDareScreen
+import com.previa.app.ui.theme.PreviaAppTheme
+import com.previa.app.ui.theme.PreviaTheme
+import com.previa.app.ui.theme.findPartyTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        AppLocaleHelper.captureSystemLocaleFromConfiguration(resources.configuration)
+        super.onCreate(savedInstanceState)
+
+        val initialSettings = AppSettingsRepository.load(this)
+
+        setContent {
+            var settings by remember { mutableStateOf(initialSettings) }
+
+            val baseContext = LocalContext.current
+            val targetLocale = remember(settings.language) {
+                AppLocaleHelper.resolveLocale(settings.language, baseContext)
+            }
+            val localizedContext = remember(baseContext, targetLocale) {
+                val config = Configuration(baseContext.resources.configuration).apply {
+                    setLocale(targetLocale)
+                }
+                baseContext.createConfigurationContext(config)
+            }
+
+            val darkTheme = when (settings.themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            SideEffect {
+                val barStyle = if (darkTheme) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+
+            CompositionLocalProvider(LocalContext provides localizedContext) {
+                PreviaAppTheme(settings = settings) {
+                    PreviaRootApp(
+                        settings = settings,
+                        onSettingsChanged = { updated ->
+                            settings = updated
+                            AppSettingsRepository.save(this@MainActivity, updated)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviaRootApp(
+    settings: AppSettingsState,
+    onSettingsChanged: (AppSettingsState) -> Unit
+) {
+    val context = LocalContext.current
+    val preset = findPartyTheme(settings.backgroundThemeId)
+
+    var currentScreen by remember { mutableStateOf(PreviaScreen.Menu) }
+    var showThemeSheet by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
+    var showRulesScreen by remember { mutableStateOf(false) }
+
+    var diceSides by remember { mutableIntStateOf(DiceRulesRepository.loadSides(context)) }
+    var diceCount by remember { mutableIntStateOf(DiceRulesRepository.loadCount(context)) }
+    var diceIs3dMode by remember { mutableStateOf(DiceRulesRepository.loadIs3dMode(context)) }
+    var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
+
+    fun persistRules(updated: DiceRulesState) {
+        rulesState = updated
+        DiceRulesRepository.saveRules(context, updated)
+    }
+
+    val isDark = PreviaTheme.colors.isDarkTheme
+    val pureBlack = PreviaTheme.colors.isPureBlack
+
+    val targetStart = when {
+        pureBlack -> Color.Black
+        !isDark -> Color(0xFFF1F5F9)
+        else -> preset.gradientStart
+    }
+    val targetMid = when {
+        pureBlack -> Color.Black
+        !isDark -> Color(0xFFE2E8F0)
+        else -> preset.gradientMid
+    }
+    val targetEnd = when {
+        pureBlack -> Color.Black
+        !isDark -> Color(0xFFF8FAFC)
+        else -> preset.gradientEnd
+    }
+
+    val startColor by animateColorAsState(targetStart, tween(500), label = "bgStart")
+    val midColor by animateColorAsState(targetMid, tween(500), label = "bgMid")
+    val endColor by animateColorAsState(targetEnd, tween(500), label = "bgEnd")
+
+    BackHandler(enabled = currentScreen != PreviaScreen.Menu && !showRulesScreen && !showSettingsScreen) {
+        currentScreen = PreviaScreen.Menu
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(startColor, midColor, endColor)
+                )
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+        ) {
+            // En pantalla principal: Configuración; dentro de los juegos: solo icono de Fondo
+            PreviaHeader(
+                showSettingsButton = currentScreen == PreviaScreen.Menu,
+                onLogoClick = { currentScreen = PreviaScreen.Menu },
+                onActionClick = {
+                    if (currentScreen == PreviaScreen.Menu) {
+                        showSettingsScreen = true
+                    } else {
+                        showThemeSheet = true
+                    }
+                }
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AnimatedContent(
+                    targetState = currentScreen,
+                    transitionSpec = {
+                        if (targetState == PreviaScreen.Menu) {
+                            (fadeIn(tween(220)) + slideInHorizontally { -it / 6 }) togetherWith
+                                (fadeOut(tween(180)) + slideOutHorizontally { it / 6 })
+                        } else {
+                            (fadeIn(tween(220)) + slideInHorizontally { it / 6 }) togetherWith
+                                (fadeOut(tween(180)) + slideOutHorizontally { -it / 6 })
+                        }
+                    },
+                    label = "screenTransition"
+                ) { screen ->
+                    if (screen == PreviaScreen.Dice) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            DiceGameScreen(
+                                currentSides = diceSides,
+                                diceCount = diceCount,
+                                is3dMode = diceIs3dMode,
+                                rulesState = rulesState,
+                                onSidesChanged = { newSides ->
+                                    diceSides = newSides
+                                    DiceRulesRepository.saveSides(context, newSides)
+                                    if (rulesState.rules.any { it.face > newSides }) {
+                                        val adjusted = rulesState.rules.map { rule ->
+                                            if (rule.face > newSides) rule.copy(face = newSides) else rule
+                                        }
+                                        persistRules(rulesState.copy(rules = adjusted))
+                                    }
+                                },
+                                onCountChanged = { newCount ->
+                                    diceCount = newCount
+                                    DiceRulesRepository.saveCount(context, newCount)
+                                },
+                                onIs3dModeChanged = { is3d ->
+                                    diceIs3dMode = is3d
+                                    DiceRulesRepository.saveIs3dMode(context, is3d)
+                                },
+                                onRandomSingleRuleChanged = { randomSingle ->
+                                    persistRules(rulesState.copy(randomSingleRule = randomSingle))
+                                },
+                                onOpenRulesScreen = { showRulesScreen = true },
+                                onBack = { currentScreen = PreviaScreen.Menu },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.footer_responsible),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp,
+                                    fontSize = 11.sp
+                                ),
+                                color = PreviaTheme.colors.textMuted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        val scrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
+                        ) {
+                            when (screen) {
+                                PreviaScreen.Menu -> HomeMenuScreen(
+                                    onOpenGame = { currentScreen = it }
+                                )
+                                PreviaScreen.NeverHaveIEver -> NeverHaveIEverScreen(
+                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                )
+                                PreviaScreen.TruthOrDare -> TruthOrDareScreen(
+                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                )
+                                PreviaScreen.SpinBottle -> SpinBottleScreen(
+                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                )
+                                PreviaScreen.KingsCup -> KingsCupScreen(
+                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                )
+                                PreviaScreen.Dice -> Unit
+                            }
+
+                            Spacer(Modifier.height(22.dp))
+                            Text(
+                                text = stringResource(R.string.footer_responsible),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp,
+                                    fontSize = 11.sp
+                                ),
+                                color = PreviaTheme.colors.textMuted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pantalla lateral de Configuración
+        AnimatedVisibility(
+            visible = showSettingsScreen,
+            enter = slideInHorizontally(animationSpec = tween(260)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(animationSpec = tween(220)) { it } + fadeOut(tween(150))
+        ) {
+            SettingsScreen(
+                settings = settings,
+                onSettingsChanged = onSettingsChanged,
+                onBack = { showSettingsScreen = false }
+            )
+        }
+
+        // Pantalla lateral de Reglas por Cara
+        AnimatedVisibility(
+            visible = showRulesScreen,
+            enter = slideInHorizontally(animationSpec = tween(260)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(animationSpec = tween(220)) { it } + fadeOut(tween(150))
+        ) {
+            RulesManagementScreen(
+                themePreset = preset,
+                currentSides = diceSides,
+                rulesState = rulesState,
+                recentCustomColors = settings.recentCustomColors,
+                onRecentColorAdded = { hex ->
+                    onSettingsChanged(
+                        settings.copy(
+                            recentCustomColors = AppSettingsRepository.addRecentColor(
+                                settings.recentCustomColors,
+                                hex
+                            )
+                        )
+                    )
+                },
+                onToggleEnabled = { enabled ->
+                    persistRules(rulesState.copy(enabled = enabled))
+                },
+                onAddRule = {
+                    val idx = rulesState.rules.size
+                    val colorHex = DiceRulesRepository.colorToHex(
+                        DiceRulesRepository.RULE_COLORS[idx % DiceRulesRepository.RULE_COLORS.size].color
+                    )
+                    val iconId = DiceRulesRepository.RULE_ICONS[idx % DiceRulesRepository.RULE_ICONS.size].id
+                    val created = CustomDiceRule(
+                        id = System.currentTimeMillis() + idx,
+                        face = 1,
+                        title = "",
+                        description = "",
+                        colorHex = colorHex,
+                        iconId = iconId
+                    )
+                    persistRules(rulesState.copy(rules = rulesState.rules + created))
+                    created
+                },
+                onUpdateRule = { updated ->
+                    persistRules(
+                        rulesState.copy(
+                            rules = rulesState.rules.map { if (it.id == updated.id) updated else it }
+                        )
+                    )
+                },
+                onDeleteRule = { id ->
+                    persistRules(rulesState.copy(rules = rulesState.rules.filterNot { it.id == id }))
+                },
+                onClearAll = {
+                    persistRules(rulesState.copy(rules = emptyList()))
+                },
+                onBack = { showRulesScreen = false }
+            )
+        }
+
+        if (showThemeSheet) {
+            ThemeSelectorBottomSheet(
+                currentThemeId = settings.backgroundThemeId,
+                onSelectTheme = { selected ->
+                    onSettingsChanged(settings.copy(backgroundThemeId = selected.id))
+                    showThemeSheet = false
+                },
+                onDismiss = { showThemeSheet = false }
+            )
+        }
+    }
+}

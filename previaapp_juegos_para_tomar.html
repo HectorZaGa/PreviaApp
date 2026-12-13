@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PreviaApp — Juegos para Tomar</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Outfit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        :root {
+            --bg-gradient: radial-gradient(circle at top left, #2e1065, #09090b 65%, #1e1b4b);
+            --accent-primary: #d946ef;
+            --accent-secondary: #06b6d4;
+            --card-bg: rgba(24, 24, 27, 0.65);
+            --card-border: rgba(255, 255, 255, 0.12);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-gradient);
+            background-attachment: fixed;
+            color: #f8fafc;
+            min-height: 100vh;
+            transition: background 0.6s ease-in-out;
+            overflow-x: hidden;
+        }
+
+        h1, h2, h3, .font-display {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        /* Glassmorphism Panels */
+        .glass-panel {
+            background: var(--card-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--card-border);
+            box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
+        }
+
+        .glass-button {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(8px);
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .glass-button:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.16);
+            transform: translateY(-2px);
+        }
+
+        .glass-button:active:not(:disabled) {
+            transform: scale(0.96);
+        }
+
+        /* Animación de lanzamiento de dados */
+        @keyframes diceTumble {
+            0% { transform: rotate(0deg) scale(1); }
+            20% { transform: rotate(-18deg) scale(1.12) translateY(-10px); }
+            40% { transform: rotate(22deg) scale(0.95) translateY(4px); }
+            60% { transform: rotate(-14deg) scale(1.08) translateY(-6px); }
+            80% { transform: rotate(10deg) scale(0.98); }
+            100% { transform: rotate(0deg) scale(1); }
+        }
+
+        .animate-tumble {
+            animation: diceTumble 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        /* Animación de aparición de tarjetas */
+        @keyframes popIn {
+            0% { opacity: 0; transform: scale(0.92) translateY(10px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        .animate-pop {
+            animation: popIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Ocultar scrollbar en selector horizontal manteniendo funcionalidad */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Estilos de puntos para d6 clásico */
+        .pip-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            grid-template-rows: repeat(3, 1fr);
+            width: 100%;
+            height: 100%;
+            padding: 16%;
+        }
+        .pip {
+            width: 14px;
+            height: 14px;
+            background-color: #ffffff;
+            border-radius: 9999px;
+            align-self: center;
+            justify-self: center;
+            box-shadow: 0 0 8px rgba(255,255,255,0.6);
+        }
+    </style>
+</head>
+<body class="antialiased selection:bg-fuchsia-500 selection:text-white flex flex-col">
+
+    <!-- ==================== HEADER GLOBAL & SELECTOR DE FONDO ==================== -->
+    <header class="sticky top-0 z-40 glass-panel border-x-0 border-t-0 px-4 py-3">
+        <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+            <!-- Logo / Botón Inicio -->
+            <button onclick="navigateTo('menu')" class="flex items-center gap-2.5 text-left group focus:outline-none">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-fuchsia-500 to-cyan-400 flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
+                    <i data-lucide="flame" class="w-6 h-6 text-white fill-white/20"></i>
+                </div>
+                <div>
+                    <span class="font-display font-black text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-300">
+                        PreviaApp
+                    </span>
+                    <span class="block text-[11px] font-medium text-slate-400 leading-none">Juegos para Tomar</span>
+                </div>
+            </button>
+
+            <!-- Controles Derecha: Selector de Fondo y Reglas -->
+            <div class="flex items-center gap-2">
+                <button onclick="toggleThemeModal()" class="glass-button px-3 py-2 rounded-xl flex items-center gap-2 text-sm font-medium text-slate-100" title="Cambiar fondo visual">
+                    <span id="current-theme-dot" class="w-3.5 h-3.5 rounded-full bg-fuchsia-500 ring-2 ring-white/40"></span>
+                    <span class="hidden sm:inline">Fondo</span>
+                    <i data-lucide="palette" class="w-4 h-4 text-slate-300"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== MODAL SELECTOR DE FONDOS (GLOBAL) ==================== -->
+    <div id="theme-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+        <div class="glass-panel w-full max-w-md rounded-3xl p-6 animate-pop">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="sparkles" class="w-5 h-5 text-fuchsia-400"></i>
+                    <h3 class="font-display text-xl font-bold">Estilo de Fondo</h3>
+                </div>
+                <button onclick="toggleThemeModal()" class="p-2 rounded-full hover:bg-white/10 transition-colors">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <p class="text-sm text-slate-300 mb-4">Personaliza el ambiente de la fiesta. El cambio se aplica en toda la aplicación.</p>
+            
+            <div id="theme-options-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <!-- Generado dinámicamente por JS -->
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== CONTENEDOR PRINCIPAL DE VISTAS ==================== -->
+    <main class="flex-1 w-full max-w-3xl mx-auto px-4 py-6 flex flex-col">
+
+        <!-- VISTA 1: MENÚ PRINCIPAL DE JUEGOS -->
+        <section id="view-menu" class="space-y-6 animate-pop">
+            <!-- Banner Bienvenida -->
+            <div class="glass-panel rounded-3xl p-6 relative overflow-hidden">
+                <div class="relative z-10">
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-cyan-300 mb-3 border border-white/10">
+                        <i data-lucide="party-popper" class="w-3.5 h-3.5"></i> Modo Fiesta Activo
+                    </span>
+                    <h1 class="font-display text-3xl sm:text-4xl font-black tracking-tight mb-2">
+                        ¿A qué jugamos hoy?
+                    </h1>
+                    <p class="text-slate-300 text-sm sm:text-base max-w-lg">
+                        Elige un juego de la lista, prepara los vasos y recuerda beber con responsabilidad.
+                    </p>
+                </div>
+                <div class="absolute -right-8 -bottom-8 opacity-10 pointer-events-none">
+                    <i data-lucide="dices" class="w-44 h-44"></i>
+                </div>
+            </div>
+
+            <!-- Lista de Juegos -->
+            <div class="space-y-3">
+                <div class="flex items-center justify-between px-1">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Juegos Disponibles (5)</h2>
+                    <span class="text-xs text-slate-400">Toca para empezar</span>
+                </div>
+
+                <!-- 1. DADOS (PRIMER JUEGO DESTACADO) -->
+                <button onclick="navigateTo('dice')" class="w-full text-left glass-panel hover:border-fuchsia-400/50 rounded-2xl p-4 sm:p-5 transition-all group flex items-center gap-4 relative overflow-hidden">
+                    <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-fuchsia-500 to-purple-600 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                        <i data-lucide="dices" class="w-8 h-8 text-white"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">
+                                #1 Principal
+                            </span>
+                            <span class="text-xs text-slate-400 font-medium">d4 • d6 • d8 • d10 • d12 • d20 • d100</span>
+                        </div>
+                        <h3 class="font-display text-xl font-bold text-white truncate">Dados de Tragos</h3>
+                        <p class="text-sm text-slate-300 line-clamp-1">Lanza 1 o 2 dados poliédricos con castigos dinámicos según el resultado.</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-white/5 group-hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors">
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </div>
+                </button>
+
+                <!-- 2. YO NUNCA NUNCA -->
+                <button onclick="navigateTo('never')" class="w-full text-left glass-panel hover:border-cyan-400/50 rounded-2xl p-4 sm:p-5 transition-all group flex items-center gap-4">
+                    <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                        <i data-lucide="hand" class="w-8 h-8 text-white"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="text-xs text-cyan-300 font-semibold">Clásico Grupal</span>
+                        </div>
+                        <h3 class="font-display text-xl font-bold text-white truncate">Yo Nunca Nunca</h3>
+                        <p class="text-sm text-slate-300 line-clamp-1">Confesiones incómodas. Si lo has hecho, te toca beber.</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-white/5 group-hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors">
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </div>
+                </button>
+
+                <!-- 3. VERDAD O RETO / SHOT -->
+                <button onclick="navigateTo('truth')" class="w-full text-left glass-panel hover:border-amber-400/50 rounded-2xl p-4 sm:p-5 transition-all group flex items-center gap-4">
+                    <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                        <i data-lucide="zap" class="w-8 h-8 text-white"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="text-xs text-amber-300 font-semibold">Intenso</span>
+                        </div>
+                        <h3 class="font-display text-xl font-bold text-white truncate">Verdad, Reto o Shot</h3>
+                        <p class="text-sm text-slate-300 line-clamp-1">Responde con sinceridad, cumple el desafío o tómate un shot.</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-white/5 group-hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors">
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </div>
+                </button>
+
+                <!-- 4. LA BOTELLA / RULETA -->
+                <button onclick="navigateTo('bottle')" class="w-full text-left glass-panel hover:border-emerald-400/50 rounded-2xl p-4 sm:p-5 transition-all group flex items-center gap-4">
+                    <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                        <i data-lucide="compass" class="w-8 h-8 text-white"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="text-xs text-emerald-300 font-semibold">Azar Puro</span>
+                        </div>
+                        <h3 class="font-display text-xl font-bold text-white truncate">La Botella Giratoria</h3>
+                        <p class="text-sm text-slate-300 line-clamp-1">Coloca el teléfono en el centro, gira y descubre quién bebe.</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-white/5 group-hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors">
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </div>
+                </button>
+
+                <!-- 5. CARTAS / REYES -->
+                <button onclick="navigateTo('kings')" class="w-full text-left glass-panel hover:border-rose-400/50 rounded-2xl p-4 sm:p-5 transition-all group flex items-center gap-4">
+                    <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                        <i data-lucide="crown" class="w-8 h-8 text-white"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="text-xs text-rose-300 font-semibold">Baraja Inglesa</span>
+                        </div>
+                        <h3 class="font-display text-xl font-bold text-white truncate">Copa de Reyes (Cartas)</h3>
+                        <p class="text-sm text-slate-300 line-clamp-1">Saca una carta por turno; cada valor tiene una regla especial.</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-full bg-white/5 group-hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors">
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </div>
+                </button>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 2: JUEGO DE DADOS (PRINCIPAL) ==================== -->
+        <section id="view-dice" class="hidden flex-col space-y-5 animate-pop">
+            <!-- Barra superior del juego -->
+            <div class="flex items-center justify-between">
+                <button onclick="navigateTo('menu')" class="glass-button px-3.5 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Juegos
+                </button>
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Cantidad:</span>
+                    <div class="glass-panel p-1 rounded-xl flex gap-1">
+                        <button id="dice-count-1" onclick="setDiceCount(1)" class="px-3 py-1 rounded-lg text-xs font-bold bg-white text-slate-950 transition-all">1 Dado</button>
+                        <button id="dice-count-2" onclick="setDiceCount(2)" class="px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all">2 Dados</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Selector de Caras del Dado (d4, d6, d8, d10, d12, d20, d100) -->
+            <div class="glass-panel rounded-2xl p-3">
+                <div class="flex items-center justify-between mb-2 px-1">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Tipo de Dado (Caras)</span>
+                    <span id="dice-range-badge" class="text-xs font-semibold text-fuchsia-300">Rango: 1 – 6</span>
+                </div>
+                <div id="dice-type-selector" class="grid grid-cols-7 gap-1.5">
+                    <!-- Botones generados dinámicamente (d6 activo por defecto) -->
+                </div>
+            </div>
+
+            <!-- Arena de Lanzamiento Visual -->
+            <div class="glass-panel rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center min-h-[270px] relative overflow-hidden">
+                <!-- Indicador de Suma si hay 2 dados -->
+                <div id="dice-total-badge" class="hidden mb-4 px-4 py-1 rounded-full bg-white/10 border border-white/15 text-sm font-bold text-cyan-300">
+                    Total: <span id="dice-total-value" class="text-white text-base">6</span>
+                </div>
+
+                <!-- Contenedor de los Dados -->
+                <div id="dice-stage" class="flex items-center justify-center gap-6 sm:gap-10 my-2">
+                    <!-- Dado 1 -->
+                    <div id="die-1" onclick="rollDice()" class="cursor-pointer select-none w-28 h-28 sm:w-32 sm:h-32 rounded-3xl bg-gradient-to-br from-white/20 to-white/5 border-2 border-white/30 shadow-2xl flex items-center justify-center relative transition-transform hover:scale-105">
+                        <!-- Contenido visual del dado -->
+                    </div>
+                    <!-- Dado 2 (Oculto por defecto) -->
+                    <div id="die-2" onclick="rollDice()" class="hidden cursor-pointer select-none w-28 h-28 sm:w-32 sm:h-32 rounded-3xl bg-gradient-to-br from-white/20 to-white/5 border-2 border-white/30 shadow-2xl flex items-center justify-center relative transition-transform hover:scale-105">
+                        <!-- Contenido visual del dado -->
+                    </div>
+                </div>
+
+                <p class="text-xs text-slate-400 mt-4">Toca los dados o pulsa el botón para lanzar</p>
+            </div>
+
+            <!-- Tarjeta de Regla / Castigo Dinámico -->
+            <div id="dice-rule-card" class="glass-panel rounded-2xl p-5 border-l-4 border-l-fuchsia-500 transition-all">
+                <div class="flex items-start gap-3.5">
+                    <div id="dice-rule-icon-box" class="w-11 h-11 rounded-xl bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0 mt-0.5">
+                        <i data-lucide="beer" class="w-6 h-6"></i>
+                    </div>
+                    <div class="flex-1">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span id="dice-rule-tag" class="text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">Listo para tirar</span>
+                            <span id="dice-tier-label" class="text-xs text-slate-400">d6 Estándar</span>
+                        </div>
+                        <h3 id="dice-rule-title" class="font-display text-lg sm:text-xl font-bold text-white mb-1">
+                            ¡Lanza el dado de 6 caras!
+                        </h3>
+                        <p id="dice-rule-desc" class="text-sm text-slate-300 leading-relaxed">
+                            Cada resultado activa un reto o cantidad de tragos proporcional al dado seleccionado.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Botón Principal de Acción -->
+            <button id="roll-btn" onclick="rollDice()" class="w-full py-4 rounded-2xl font-display font-extrabold text-lg tracking-wide bg-gradient-to-r from-fuchsia-600 via-purple-600 to-indigo-600 hover:from-fuchsia-500 hover:to-indigo-500 text-white shadow-xl shadow-fuchsia-950/50 active:scale-[0.98] transition-all flex items-center justify-center gap-3">
+                <i data-lucide="dices" class="w-6 h-6"></i>
+                <span>LANZAR DADOS</span>
+            </button>
+        </section>
+
+        <!-- ==================== VISTA 3: YO NUNCA NUNCA ==================== -->
+        <section id="view-never" class="hidden flex-col space-y-5 animate-pop">
+            <div class="flex items-center justify-between">
+                <button onclick="navigateTo('menu')" class="glass-button px-3.5 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Juegos
+                </button>
+                <div class="glass-panel p-1 rounded-xl flex gap-1">
+                    <button id="never-mode-soft" onclick="setNeverMode('suave')" class="px-3 py-1 rounded-lg text-xs font-bold bg-cyan-500 text-slate-950 transition-all">Previa</button>
+                    <button id="never-mode-spicy" onclick="setNeverMode('picante')" class="px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all">Picante 🔥</button>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-3xl p-7 sm:p-10 min-h-[300px] flex flex-col items-center justify-center text-center relative overflow-hidden">
+                <span class="px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-bold uppercase tracking-wider mb-6 border border-cyan-500/30">
+                    Yo Nunca Nunca...
+                </span>
+                <p id="never-prompt" class="font-display text-2xl sm:text-3xl font-extrabold text-white leading-snug max-w-lg">
+                    ...he mandado un mensaje borracho del que me arrepentí a la mañana siguiente.
+                </p>
+                <div class="mt-8 pt-4 border-t border-white/10 w-full max-w-xs text-xs text-slate-400">
+                    Quien lo haya hecho, toma <strong class="text-cyan-300">1 trago</strong>.
+                </div>
+            </div>
+
+            <button onclick="nextNeverPrompt()" class="w-full py-4 rounded-2xl font-display font-extrabold text-lg bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-xl active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                <span>SIGUIENTE FRASE</span>
+                <i data-lucide="arrow-right" class="w-5 h-5"></i>
+            </button>
+        </section>
+
+        <!-- ==================== VISTA 4: VERDAD O RETO / SHOT ==================== -->
+        <section id="view-truth" class="hidden flex-col space-y-5 animate-pop">
+            <div class="flex items-center justify-between">
+                <button onclick="navigateTo('menu')" class="glass-button px-3.5 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Juegos
+                </button>
+                <span class="text-xs font-bold text-amber-300 bg-amber-500/15 px-3 py-1.5 rounded-xl border border-amber-500/30">
+                    ¿Te niegas? = 1 Shot
+                </span>
+            </div>
+
+            <div class="glass-panel rounded-3xl p-7 sm:p-10 min-h-[300px] flex flex-col items-center justify-center text-center">
+                <span id="truth-badge" class="px-3.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold uppercase tracking-wider mb-5 border border-amber-500/30">
+                    Elige tu destino
+                </span>
+                <p id="truth-prompt" class="font-display text-2xl sm:text-3xl font-extrabold text-white leading-snug max-w-lg">
+                    Selecciona abajo si quieres una Verdad incómoda o un Reto atrevido.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="pickTruthOrDare('verdad')" class="py-4 rounded-2xl font-display font-extrabold text-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                    <i data-lucide="message-circle-question" class="w-5 h-5"></i>
+                    <span>VERDAD</span>
+                </button>
+                <button onclick="pickTruthOrDare('reto')" class="py-4 rounded-2xl font-display font-extrabold text-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                    <i data-lucide="flame" class="w-5 h-5"></i>
+                    <span>RETO</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 5: LA BOTELLA GIRATORIA ==================== -->
+        <section id="view-bottle" class="hidden flex-col space-y-5 animate-pop">
+            <div class="flex items-center justify-between">
+                <button onclick="navigateTo('menu')" class="glass-button px-3.5 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Juegos
+                </button>
+                <span class="text-xs text-slate-300 font-medium">Pon el móvil en la mesa</span>
+            </div>
+
+            <div class="glass-panel rounded-3xl p-6 flex flex-col items-center justify-center min-h-[340px] relative">
+                <!-- Círculo exterior de referencia -->
+                <div class="w-64 h-64 sm:w-72 sm:h-72 rounded-full border-2 border-dashed border-white/20 flex items-center justify-center relative">
+                    <!-- Marcas cardinales decorativas -->
+                    <span class="absolute top-3 text-xs font-bold text-slate-500">•</span>
+                    <span class="absolute bottom-3 text-xs font-bold text-slate-500">•</span>
+                    <span class="absolute left-3 text-xs font-bold text-slate-500">•</span>
+                    <span class="absolute right-3 text-xs font-bold text-slate-500">•</span>
+
+                    <!-- Botella SVG Giratoria -->
+                    <div id="bottle-spinner" onclick="spinBottle()" class="cursor-pointer w-44 h-44 flex items-center justify-center transition-transform" style="transform: rotate(0deg);">
+                        <svg viewBox="0 0 100 220" class="w-20 h-44 drop-shadow-[0_10px_15px_rgba(16,185,129,0.4)]">
+                            <!-- Cuello y tapa -->
+                            <rect x="41" y="8" width="18" height="12" rx="3" fill="#fbbf24"/>
+                            <path d="M42 20 L58 20 L62 65 L38 65 Z" fill="#10b981"/>
+                            <!-- Cuerpo de la botella -->
+                            <rect x="30" y="65" width="40" height="135" rx="14" fill="url(#bottleGrad)" stroke="#6ee7b7" stroke-width="2"/>
+                            <!-- Etiqueta -->
+                            <rect x="34" y="105" width="32" height="52" rx="6" fill="#064e3b"/>
+                            <text x="50" y="135" font-size="11" font-weight="bold" fill="#a7f3d0" text-anchor="middle" font-family="sans-serif">SHOT</text>
+                            <!-- Reflejo de cristal -->
+                            <rect x="36" y="75" width="5" height="110" rx="2.5" fill="rgba(255,255,255,0.3)"/>
+                            <defs>
+                                <linearGradient id="bottleGrad" x1="0" y1="0" x2="1" y2="1">
+                                    <stop offset="0%" stop-color="#34d399"/>
+                                    <stop offset="100%" stop-color="#059669"/>
+                                </linearGradient>
+                            </defs>
+                        </svg>
+                    </div>
+                </div>
+
+                <div id="bottle-result-box" class="mt-5 text-center">
+                    <p id="bottle-action-text" class="font-display text-lg font-bold text-emerald-300">
+                        Toca la botella o el botón para girar
+                    </p>
+                </div>
+            </div>
+
+            <button id="spin-btn" onclick="spinBottle()" class="w-full py-4 rounded-2xl font-display font-extrabold text-lg bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-xl active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                <i data-lucide="refresh-cw" class="w-5 h-5"></i>
+                <span>GIRAR BOTELLA</span>
+            </button>
+        </section>
+
+        <!-- ==================== VISTA 6: COPA DE REYES (CARTAS) ==================== -->
+        <section id="view-kings" class="hidden flex-col space-y-5 animate-pop">
+            <div class="flex items-center justify-between">
+                <button onclick="navigateTo('menu')" class="glass-button px-3.5 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i> Juegos
+                </button>
+                <div class="flex items-center gap-2">
+                    <span id="kings-remaining" class="text-xs font-bold text-slate-300 bg-white/10 px-3 py-1.5 rounded-xl">
+                        Cartas: 52/52
+                    </span>
+                    <button onclick="resetKingsDeck()" class="glass-button p-2 rounded-xl text-slate-300 hover:text-white" title="Barajar de nuevo">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-3xl p-6 flex flex-col items-center justify-center min-h-[340px]">
+                <!-- Carta Visual -->
+                <div id="king-card-visual" onclick="drawKingCard()" class="cursor-pointer w-44 h-64 rounded-2xl bg-white text-slate-900 shadow-2xl p-4 flex flex-col justify-between select-none transition-transform hover:scale-105 border-4 border-slate-200">
+                    <div class="flex items-center justify-between">
+                        <span id="card-top-val" class="font-display text-2xl font-black text-rose-600">K</span>
+                        <span id="card-top-suit" class="text-2xl text-rose-600">♥</span>
+                    </div>
+                    <div class="text-center my-auto">
+                        <span id="card-center-suit" class="text-6xl text-rose-600">♥</span>
+                    </div>
+                    <div class="flex items-center justify-between rotate-180">
+                        <span id="card-bot-val" class="font-display text-2xl font-black text-rose-600">K</span>
+                        <span id="card-bot-suit" class="text-2xl text-rose-600">♥</span>
+                    </div>
+                </div>
+
+                <!-- Regla de la Carta -->
+                <div class="mt-6 text-center max-w-md">
+                    <h3 id="card-rule-title" class="font-display text-xl font-bold text-rose-300 mb-1">
+                        Toca la carta para empezar
+                    </h3>
+                    <p id="card-rule-desc" class="text-sm text-slate-300">
+                        Cada carta de la baraja tiene una regla clásica de fiesta.
+                    </p>
+                </div>
+            </div>
+
+            <button onclick="drawKingCard()" class="w-full py-4 rounded-2xl font-display font-extrabold text-lg bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white shadow-xl active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                <i data-lucide="layers" class="w-5 h-5"></i>
+                <span>SACAR CARTA</span>
+            </button>
+        </section>
+
+    </main>
+
+    <!-- ==================== FOOTER DISCRETO ==================== -->
+    <footer class="py-4 px-4 text-center text-xs text-slate-400">
+        Bebe con moderación • Si tomas, no manejes 🥂
+    </footer>
+
+    <!-- ==================== LÓGICA JAVASCRIPT ==================== -->
+    <script>
+        // -------------------------------------------------------------
+        // 1. GESTIÓN DE TEMAS Y FONDOS GLOBALES
+        // -------------------------------------------------------------
+        const THEMES = [
+            {
+                id: 'neon',
+                name: 'Neón Club',
+                desc: 'Morado eléctrico y cian nocturno',
+                dot: '#d946ef',
+                gradient: 'radial-gradient(circle at top left, #3b0764, #09090b 65%, #1e1b4b)'
+            },
+            {
+                id: 'sunset',
+                name: 'Atardecer Tropical',
+                desc: 'Naranjas cálidos y magenta vibrante',
+                dot: '#f97316',
+                gradient: 'linear-gradient(135deg, #4c0519 0%, #7c2d12 50%, #1e1b4b 100%)'
+            },
+            {
+                id: 'casino',
+                name: 'Verde Casino VIP',
+                desc: 'Esmeralda profundo estilo mesa de juego',
+                dot: '#10b981',
+                gradient: 'radial-gradient(circle at top, #064e3b 0%, #022c22 60%, #09090b 100%)'
+            },
+            {
+                id: 'ocean',
+                name: 'Azul Medianoche',
+                desc: 'Azul abisal y destellos oceánicos',
+                dot: '#0ea5e9',
+                gradient: 'linear-gradient(160deg, #0c4a6e 0%, #0f172a 55%, #020617 100%)'
+            },
+            {
+                id: 'fire',
+                name: 'Fuego & Fiesta',
+                desc: 'Rojo carmesí intenso de alta energía',
+                dot: '#ef4444',
+                gradient: 'radial-gradient(circle at bottom right, #7f1d1d, #18181b 65%, #450a0a)'
+            },
+            {
+                id: 'minimal',
+                name: 'Noche Minimalista',
+                desc: 'Oscuro elegante de alto contraste',
+                dot: '#a1a1aa',
+                gradient: 'linear-gradient(180deg, #18181b 0%, #09090b 100%)'
+            }
+        ];
+
+        function initThemes() {
+            const grid = document.getElementById('theme-options-grid');
+            const savedThemeId = localStorage.getItem('previa_theme') || 'neon';
+            
+            grid.innerHTML = THEMES.map(theme => `
+                <button onclick="applyTheme('${theme.id}')" id="theme-btn-${theme.id}" 
+                    class="text-left p-3.5 rounded-2xl border border-white/10 hover:border-white/30 transition-all flex items-center gap-3 bg-white/5">
+                    <span class="w-8 h-8 rounded-xl shrink-0 shadow-inner border border-white/20" style="background: ${theme.gradient};"></span>
+                    <div class="min-w-0">
+                        <div class="font-bold text-sm text-white truncate">${theme.name}</div>
+                        <div class="text-[11px] text-slate-400 truncate">${theme.desc}</div>
+                    </div>
+                </button>
+            `).join('');
+
+            applyTheme(savedThemeId, false);
+        }
+
+        function applyTheme(themeId, closeModal = true) {
+            const theme = THEMES.find(t => t.id === themeId) || THEMES[0];
+            document.documentElement.style.setProperty('--bg-gradient', theme.gradient);
+            document.getElementById('current-theme-dot').style.backgroundColor = theme.dot;
+            localStorage.setItem('previa_theme', theme.id);
+
+            // Actualizar estado activo en modal
+            THEMES.forEach(t => {
+                const btn = document.getElementById(`theme-btn-${t.id}`);
+                if (btn) {
+                    if (t.id === theme.id) {
+                        btn.classList.add('ring-2', 'ring-white', 'bg-white/15');
+                    } else {
+                        btn.classList.remove('ring-2', 'ring-white', 'bg-white/15');
+                    }
+                }
+            });
+
+            if (closeModal) {
+                const modal = document.getElementById('theme-modal');
+                if (!modal.classList.contains('hidden')) {
+                    toggleThemeModal();
+                }
+            }
+        }
+
+        function toggleThemeModal() {
+            const modal = document.getElementById('theme-modal');
+            modal.classList.toggle('hidden');
+            modal.classList.toggle('flex');
+        }
+
+        // -------------------------------------------------------------
+        // 2. NAVEGACIÓN ENTRE VISTAS
+        // -------------------------------------------------------------
+        const VIEWS = ['menu', 'dice', 'never', 'truth', 'bottle', 'kings'];
+
+        function navigateTo(viewName) {
+            VIEWS.forEach(v => {
+                const el = document.getElementById(`view-${v}`);
+                if (el) {
+                    if (v === viewName) {
+                        el.classList.remove('hidden');
+                        el.classList.add('flex');
+                    } else {
+                        el.classList.add('hidden');
+                        el.classList.remove('flex');
+                    }
+                }
+            });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // -------------------------------------------------------------
+        // 3. JUEGO 1: DADOS POLIÉDRICOS (POR DEFECTO d6)
+        // -------------------------------------------------------------
+        const DICE_SIDES = [4, 6, 8, 10, 12, 20, 100];
+        let currentSides = 6; // Por defecto 6 caras
+        let diceCount = 1;
+        let isRolling = false;
+
+        // Mapa de puntos para d6 clásico
+        const D6_PIPS = {
+            1: [4],
+            2: [2, 6],
+            3: [2, 4, 6],
+            4: [0, 2, 6, 8],
+            5: [0, 2, 4, 6, 8],
+            6: [0, 2, 3, 5, 6, 8]
+        };
+
+        function initDiceGame() {
+            const selector = document.getElementById('dice-type-selector');
+            selector.innerHTML = DICE_SIDES.map(sides => `
+                <button onclick="setDiceSides(${sides})" id="btn-d${sides}"
+                    class="py-2.5 rounded-xl font-display font-bold text-xs sm:text-sm transition-all ${sides === currentSides ? 'bg-fuchsia-500 text-white shadow-lg shadow-fuchsia-500/30' : 'bg-white/5 text-slate-300 hover:bg-white/15'}">
+                    d${sides}
+                </button>
+            `).join('');
+
+            renderDieFace('die-1', 6, 6);
+            renderDieFace('die-2', 6, 6);
+        }
+
+        function setDiceSides(sides) {
+            currentSides = sides;
+            
+            // Actualizar botones activos
+            DICE_SIDES.forEach(s => {
+                const btn = document.getElementById(`btn-d${s}`);
+                if (s === sides) {
+                    btn.className = 'py-2.5 rounded-xl font-display font-bold text-xs sm:text-sm transition-all bg-fuchsia-500 text-white shadow-lg shadow-fuchsia-500/30';
+                } else {
+                    btn.className = 'py-2.5 rounded-xl font-display font-bold text-xs sm:text-sm transition-all bg-white/5 text-slate-300 hover:bg-white/15';
+                }
+            });
+
+            const maxPossible = sides * diceCount;
+            const minPossible = diceCount;
+            document.getElementById('dice-range-badge').textContent = `Rango: ${minPossible} – ${maxPossible}`;
+            document.getElementById('dice-tier-label').textContent = `${diceCount > 1 ? diceCount : ''}d${sides}`;
+
+            // Renderizar valor inicial del nuevo dado
+            renderDieFace('die-1', sides, sides);
+            if (diceCount === 2) {
+                renderDieFace('die-2', sides, sides);
+            }
+
+            // Actualizar tarjeta de estado
+            document.getElementById('dice-rule-tag').textContent = `Dado d${sides} seleccionado`;
+            document.getElementById('dice-rule-title').textContent = `Listo para lanzar ${diceCount === 2 ? 'dos dados' : 'un dado'} de ${sides} caras`;
+            document.getElementById('dice-rule-desc').textContent = `Los castigos y premios se ajustan automáticamente del ${minPossible} al ${maxPossible}.`;
+            document.getElementById('dice-total-badge').classList.add('hidden');
+        }
+
+        function setDiceCount(count) {
+            diceCount = count;
+            const btn1 = document.getElementById('dice-count-1');
+            const btn2 = document.getElementById('dice-count-2');
+            const die2 = document.getElementById('die-2');
+
+            if (count === 1) {
+                btn1.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-white text-slate-950 transition-all';
+                btn2.className = 'px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all';
+                die2.classList.add('hidden');
+                document.getElementById('dice-total-badge').classList.add('hidden');
+            } else {
+                btn2.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-white text-slate-950 transition-all';
+                btn1.className = 'px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all';
+                die2.classList.remove('hidden');
+                renderDieFace('die-2', currentSides, currentSides);
+            }
+
+            setDiceSides(currentSides);
+        }
+
+        function renderDieFace(elementId, value, sides) {
+            const el = document.getElementById(elementId);
+            if (!el) return;
+
+            // Si es d6 y el valor está entre 1 y 6, dibujamos los puntos tradicionales
+            if (sides === 6 && value >= 1 && value <= 6) {
+                const activePips = D6_PIPS[value];
+                let pipsHtml = '<div class="pip-grid">';
+                for (let i = 0; i < 9; i++) {
+                    if (activePips.includes(i)) {
+                        pipsHtml += '<span class="pip"></span>';
+                    } else {
+                        pipsHtml += '<span></span>';
+                    }
+                }
+                pipsHtml += '</div>';
+                el.innerHTML = pipsHtml;
+            } else {
+                // Para d4, d8, d10, d12, d20, d100 mostramos diseño poliédrico numérico claro
+                el.innerHTML = `
+                    <div class="flex flex-col items-center justify-center">
+                        <span class="text-[10px] font-bold uppercase tracking-widest text-fuchsia-300/80 mb-0.5">d${sides}</span>
+                        <span class="font-display font-black ${value === 100 ? 'text-4xl' : 'text-5xl'} text-white drop-shadow-md">${value}</span>
+                    </div>
+                `;
+            }
+        }
+
+        function rollDice() {
+            if (isRolling) return;
+            isRolling = true;
+
+            const die1 = document.getElementById('die-1');
+            const die2 = document.getElementById('die-2');
+            const rollBtn = document.getElementById('roll-btn');
+
+            rollBtn.disabled = true;
+            die1.classList.remove('animate-tumble');
+            die2.classList.remove('animate-tumble');
+            void die1.offsetWidth; // Reflow para reiniciar animación
+            die1.classList.add('animate-tumble');
+            if (diceCount === 2) die2.classList.add('animate-tumble');
+
+            // Efecto rápido de números cambiando mientras gira
+            let ticks = 0;
+            const interval = setInterval(() => {
+                const temp1 = Math.floor(Math.random() * currentSides) + 1;
+                renderDieFace('die-1', temp1, currentSides);
+                if (diceCount === 2) {
+                    const temp2 = Math.floor(Math.random() * currentSides) + 1;
+                    renderDieFace('die-2', temp2, currentSides);
+                }
+                ticks++;
+                if (ticks >= 7) {
+                    clearInterval(interval);
+                    finalizeRoll();
+                }
+            }, 65);
+        }
+
+        function finalizeRoll() {
+            const val1 = Math.floor(Math.random() * currentSides) + 1;
+            const val2 = diceCount === 2 ? Math.floor(Math.random() * currentSides) + 1 : 0;
+            const total = val1 + val2;
+
+            renderDieFace('die-1', val1, currentSides);
+            if (diceCount === 2) {
+                renderDieFace('die-2', val2, currentSides);
+                const badge = document.getElementById('dice-total-badge');
+                badge.classList.remove('hidden');
+                document.getElementById('dice-total-value').textContent = `${total} (${val1} + ${val2})`;
+            }
+
+            evaluateDiceOutcome(val1, val2, total);
+
+            isRolling = false;
+            document.getElementById('roll-btn').disabled = false;
+        }
+
+        function evaluateDiceOutcome(val1, val2, total) {
+            const minVal = diceCount;
+            const maxVal = currentSides * diceCount;
+            // Porcentaje normalizado del lanzamiento (0.0 a 1.0)
+            const ratio = maxVal === minVal ? 1 : (total - minVal) / (maxVal - minVal);
+
+            const card = document.getElementById('dice-rule-card');
+            const tag = document.getElementById('dice-rule-tag');
+            const title = document.getElementById('dice-rule-title');
+            const desc = document.getElementById('dice-rule-desc');
+            const iconBox = document.getElementById('dice-rule-icon-box');
+
+            // Caso especial: Dobles con 2 dados
+            if (diceCount === 2 && val1 === val2) {
+                card.style.borderLeftColor = '#f59e0b';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-amber-300';
+                tag.textContent = `¡DOBLES DE ${val1}!`;
+                title.textContent = '¡Doble o Nada! Reparte tragos';
+                desc.textContent = `Sacaste par de ${val1}. Elige a alguien para que tome ${Math.min(val1, 5)} tragos o repártelos entre el grupo.`;
+                return;
+            }
+
+            // Evaluación proporcional al rango del dado (funciona para d4, d6, d8, d10, d12, d20 y d100)
+            if (total === minVal) {
+                // Pifia crítica (sacar 1 o doble 1)
+                card.style.borderLeftColor = '#ef4444';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-rose-400';
+                tag.textContent = `Resultado: ${total} — ¡PIFIA CRÍTICA!`;
+                title.textContent = '¡Mala suerte! Fondo blanco o Shot';
+                desc.textContent = 'Sacaste el número más bajo posible. Te toca tomarte un shot o terminar lo que queda en tu vaso.';
+            } else if (total === maxVal) {
+                // Crítico máximo (ej. 6 en d6, 20 en d20, 100 en d100)
+                card.style.borderLeftColor = '#10b981';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-emerald-400';
+                tag.textContent = `Resultado: ${total} — ¡CRÍTICO MÁXIMO!`;
+                title.textContent = '¡Eres el Rey! Todos toman menos tú';
+                desc.textContent = 'Has sacado el máximo del dado. Todo el grupo brinda y toma 2 tragos en tu honor.';
+            } else if (ratio < 0.35) {
+                // Tiro bajo
+                card.style.borderLeftColor = '#f97316';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-orange-500/20 text-orange-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-orange-400';
+                tag.textContent = `Resultado: ${total} (Tiro Bajo)`;
+                title.textContent = 'Tomas 2 tragos directos';
+                desc.textContent = 'El dado no estuvo de tu lado esta ronda. Bebe 2 tragos sin hacer gestos.';
+            } else if (ratio < 0.7) {
+                // Tiro medio
+                card.style.borderLeftColor = '#06b6d4';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-cyan-400';
+                tag.textContent = `Resultado: ${total} (Tiro Medio)`;
+                title.textContent = 'Toma la persona a tu derecha';
+                desc.textContent = 'Te salvaste por poco. El jugador sentado a tu derecha toma 1 trago largo.';
+            } else {
+                // Tiro alto
+                card.style.borderLeftColor = '#d946ef';
+                iconBox.className = 'w-11 h-11 rounded-xl bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0 mt-0.5';
+                tag.className = 'text-xs font-extrabold uppercase tracking-wider text-fuchsia-400';
+                tag.textContent = `Resultado: ${total} (Tiro Alto)`;
+                title.textContent = '¡Regalas 3 tragos!';
+                desc.textContent = 'Excelente tirada. Puedes darle los 3 tragos a una sola persona o repartirlos como quieras.';
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 4. JUEGO 2: YO NUNCA NUNCA
+        // -------------------------------------------------------------
+        const NEVER_PROMPTS = {
+            suave: [
+                "...he mandado un mensaje borracho del que me arrepentí al día siguiente.",
+                "...he fingido estar en una llamada para evitar saludar a alguien en la calle.",
+                "...he stalkeado a mi ex o al ex de mi pareja hasta fotos de hace 4 años.",
+                "...he dicho 'ya voy en camino' cuando todavía ni me metía a bañar.",
+                "...me he quedado dormido en una fiesta o en el transporte público.",
+                "...he revisado el celular de otra persona sin permiso.",
+                "...he culpado a otra persona (o a una mascota) por algo que rompí o hice yo.",
+                "...he llorado viendo una película infantil o un comercial.",
+                "...he vuelto a usar ropa sucia porque me dio flojera lavar.",
+                "...he inventado una excusa médica para faltar al trabajo o a clases."
+            ],
+            picante: [
+                "...he besado a alguien en esta misma habitación.",
+                "...he tenido algo con alguien cuyo nombre ni siquiera recordaba al día siguiente.",
+                "...he enviado una foto subida de tono a la persona equivocada.",
+                "...me he escapado de casa o de una fiesta sin avisarle a nadie con quién estaba.",
+                "...he tenido un crush secreto con la pareja de un amigo o amiga.",
+                "...he mentido sobre mi historial amoroso para quedar bien.",
+                "...he usado una app de citas estando en una relación.",
+                "...me han atrapado en un momento íntimo.",
+                "...he besado a dos personas diferentes en menos de 24 horas.",
+                "...he tenido un sueño subido de tono con alguien presente aquí."
+            ]
+        };
+        let neverMode = 'suave';
+        let neverIndex = 0;
+
+        function setNeverMode(mode) {
+            neverMode = mode;
+            neverIndex = 0;
+            const btnSoft = document.getElementById('never-mode-soft');
+            const btnSpicy = document.getElementById('never-mode-spicy');
+
+            if (mode === 'suave') {
+                btnSoft.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-cyan-500 text-slate-950 transition-all';
+                btnSpicy.className = 'px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all';
+            } else {
+                btnSpicy.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-rose-500 text-white transition-all';
+                btnSoft.className = 'px-3 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all';
+            }
+            nextNeverPrompt();
+        }
+
+        function nextNeverPrompt() {
+            const list = NEVER_PROMPTS[neverMode];
+            const promptEl = document.getElementById('never-prompt');
+            promptEl.textContent = list[neverIndex];
+            neverIndex = (neverIndex + 1) % list.length;
+        }
+
+        // -------------------------------------------------------------
+        // 5. JUEGO 3: VERDAD O RETO
+        // -------------------------------------------------------------
+        const TRUTHS = [
+            "¿Cuál es la mentira más grande que le has dicho a tus padres?",
+            "De las personas que están aquí, ¿a quién elegirías para sobrevivir en una isla desierta y por qué?",
+            "¿Qué es lo más vergonzoso que has hecho estando tomado?",
+            "¿Cuál es tu mayor 'red flag' en una relación?",
+            "¿A quién de este grupo le tienes más confianza y a quién menos?",
+            "¿Qué es lo más raro que has buscado en internet recientemente?",
+            "Si tuvieras que besar a alguien de esta mesa, ¿quién sería?"
+        ];
+
+        const DARES = [
+            "Deja que el grupo envíe un emoji aleatorio a la tercera persona de tu chat de WhatsApp.",
+            "Haz 15 sentadillas mientras todos cuentan en voz alta, o toma 2 tragos.",
+            "Muestra la última foto de tu galería sin hacer trampa.",
+            "Habla con acento extranjero hasta que vuelva a ser tu turno.",
+            "Publica una historia en Instagram con una selfie haciendo tu peor cara por 10 minutos.",
+            "Intercambia una prenda de ropa o accesorio con la persona de tu izquierda.",
+            "Tómate un trago sin usar las manos."
+        ];
+
+        function pickTruthOrDare(type) {
+            const badge = document.getElementById('truth-badge');
+            const prompt = document.getElementById('truth-prompt');
+
+            if (type === 'verdad') {
+                badge.textContent = 'VERDAD — Responde con sinceridad';
+                badge.className = 'px-3.5 py-1 rounded-full bg-indigo-500/25 text-indigo-300 text-xs font-bold uppercase tracking-wider mb-5 border border-indigo-500/30';
+                prompt.textContent = TRUTHS[Math.floor(Math.random() * TRUTHS.length)];
+            } else {
+                badge.textContent = 'RETO — Cúmplelo o toma Shot';
+                badge.className = 'px-3.5 py-1 rounded-full bg-amber-500/25 text-amber-300 text-xs font-bold uppercase tracking-wider mb-5 border border-amber-500/30';
+                prompt.textContent = DARES[Math.floor(Math.random() * DARES.length)];
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 6. JUEGO 4: LA BOTELLA GIRATORIA
+        // -------------------------------------------------------------
+        let currentBottleAngle = 0;
+        let isSpinning = false;
+        const BOTTLE_ACTIONS = [
+            "¡El señalado toma 2 tragos!",
+            "¡El señalado reparte 3 tragos!",
+            "El señalado y quien giró brindan y toman juntos.",
+            "¡El señalado cuenta un chiste o toma 1 shot!",
+            "¡El señalado elige a alguien para que tome por él!",
+            "¡Todos toman excepto el señalado!"
+        ];
+
+        function spinBottle() {
+            if (isSpinning) return;
+            isSpinning = true;
+
+            const bottle = document.getElementById('bottle-spinner');
+            const textEl = document.getElementById('bottle-action-text');
+            const btn = document.getElementById('spin-btn');
+
+            btn.disabled = true;
+            textEl.textContent = "Girando...";
+
+            const extraSpins = 1440 + Math.floor(Math.random() * 1080); // Entre 4 y 7 vueltas
+            currentBottleAngle += extraSpins;
+
+            bottle.style.transition = 'transform 2.6s cubic-bezier(0.15, 0.85, 0.25, 1)';
+            bottle.style.transform = `rotate(${currentBottleAngle}deg)`;
+
+            setTimeout(() => {
+                const action = BOTTLE_ACTIONS[Math.floor(Math.random() * BOTTLE_ACTIONS.length)];
+                textEl.textContent = action;
+                isSpinning = false;
+                btn.disabled = false;
+            }, 2650);
+        }
+
+        // -------------------------------------------------------------
+        // 7. JUEGO 5: COPA DE REYES (BARAJA INGLESA)
+        // -------------------------------------------------------------
+        const SUITS = [
+            { symbol: '♥', color: 'text-rose-600' },
+            { symbol: '♦', color: 'text-rose-600' },
+            { symbol: '♠', color: 'text-slate-900' },
+            { symbol: '♣', color: 'text-slate-900' }
+        ];
+
+        const CARD_RULES = {
+            'A': { title: 'Cascada', desc: 'Todos empiezan a tomar al mismo tiempo. Nadie puede parar hasta que pare el de su derecha.' },
+            '2': { title: 'Tú eliges', desc: 'Señala a alguien para que tome 2 tragos.' },
+            '3': { title: 'Yo tomo', desc: 'Te tocó a ti. Bebe 2 tragos.' },
+            '4': { title: 'Suelo', desc: 'El último en tocar el suelo con la mano toma 2 tragos.' },
+            '5': { title: 'Chicos', desc: 'Todos los hombres de la mesa brindan y toman.' },
+            '6': { title: 'Chicas', desc: 'Todas las mujeres de la mesa brindan y toman.' },
+            '7': { title: 'Cielo', desc: 'El último en levantar las manos al cielo toma 2 tragos.' },
+            '8': { title: 'Compañero', desc: 'Elige un compañero: cada vez que tú tomes, él o ella también toma.' },
+            '9': { title: 'Rima', desc: 'Di una palabra; por turnos deben decir rimas sin repetir. Quien falle bebe.' },
+            '10': { title: 'Categorías', desc: 'Elige un tema (ej. marcas de autos). Quien se quede sin ideas toma.' },
+            'J': { title: 'Nueva Regla', desc: 'Inventa una regla (ej. prohibido decir "sí"). Quien la rompa bebe.' },
+            'Q': { title: 'Preguntas', desc: 'Solo puedes hablar haciendo preguntas. Quien te responda normal toma.' },
+            'K': { title: '¡Copa del Rey!', desc: 'Sirve un poco de tu bebida en el vaso central. ¡Quien saque el 4to Rey se lo bebe!' }
+        };
+
+        let kingsDeck = [];
+
+        function resetKingsDeck() {
+            kingsDeck = [];
+            const values = Object.keys(CARD_RULES);
+            SUITS.forEach(suit => {
+                values.forEach(val => {
+                    kingsDeck.push({ val, suit: suit.symbol, color: suit.color });
+                });
+            });
+            // Mezclar baraja (Fisher-Yates)
+            for (let i = kingsDeck.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [kingsDeck[i], kingsDeck[j]] = [kingsDeck[j], kingsDeck[i]];
+            }
+            document.getElementById('kings-remaining').textContent = `Cartas: 52/52`;
+            document.getElementById('card-rule-title').textContent = 'Baraja mezclada';
+            document.getElementById('card-rule-desc').textContent = 'Toca la carta para sacar la primera.';
+        }
+
+        function drawKingCard() {
+            if (kingsDeck.length === 0) {
+                resetKingsDeck();
+                return;
+            }
+
+            const card = kingsDeck.pop();
+            const rule = CARD_RULES[card.val];
+
+            document.getElementById('kings-remaining').textContent = `Cartas: ${kingsDeck.length}/52`;
+
+            // Actualizar visuales de la carta
+            const topVal = document.getElementById('card-top-val');
+            const topSuit = document.getElementById('card-top-suit');
+            const centerSuit = document.getElementById('card-center-suit');
+            const botVal = document.getElementById('card-bot-val');
+            const botSuit = document.getElementById('card-bot-suit');
+
+            [topVal, topSuit, centerSuit, botVal, botSuit].forEach(el => {
+                el.classList.remove('text-rose-600', 'text-slate-900');
+                el.classList.add(card.color);
+            });
+
+            topVal.textContent = card.val;
+            botVal.textContent = card.val;
+            topSuit.textContent = card.suit;
+            centerSuit.textContent = card.suit;
+            botSuit.textContent = card.suit;
+
+            document.getElementById('card-rule-title').textContent = `${card.val} — ${rule.title}`;
+            document.getElementById('card-rule-desc').textContent = rule.desc;
+        }
+
+        // Inicialización al cargar la página
+        window.addEventListener('DOMContentLoaded', () => {
+            initThemes();
+            initDiceGame();
+            resetKingsDeck();
+            lucide.createIcons();
+        });
+    </script>
+</body>
+</html>

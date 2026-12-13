@@ -1,0 +1,736 @@
+package com.previa.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceRulesRepository
+import com.previa.app.data.DiceRulesState
+import com.previa.app.ui.components.CustomColorPickerBottomSheet
+import com.previa.app.ui.components.IconPickerBottomSheet
+import com.previa.app.ui.components.PreviaGlassCard
+import com.previa.app.ui.components.PreviaGlassChipButton
+import com.previa.app.ui.theme.AccentContrastUtils
+import com.previa.app.ui.theme.PartyThemePreset
+import com.previa.app.ui.theme.PreviaColors
+import com.previa.app.ui.theme.PreviaTheme
+
+private val EditIconBlue = Color(0xFF3B82F6)
+
+@Composable
+fun RulesManagementScreen(
+    themePreset: PartyThemePreset,
+    currentSides: Int,
+    rulesState: DiceRulesState,
+    recentCustomColors: List<String>,
+    onRecentColorAdded: (String) -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onAddRule: () -> CustomDiceRule,
+    onUpdateRule: (CustomDiceRule) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onClearAll: () -> Unit,
+    onBack: () -> Unit
+) {
+    var expandedRuleId by remember { mutableStateOf<Long?>(null) }
+    var colorPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
+    var iconPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
+    var facePickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
+
+    val sortedRules = remember(rulesState.rules) {
+        rulesState.rules.sortedBy { it.face }
+    }
+
+    BackHandler(onBack = onBack)
+
+    val rootBackground = when {
+        PreviaTheme.colors.isPureBlack -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        !PreviaTheme.colors.isDarkTheme -> Brush.verticalGradient(listOf(Color(0xFFF1F5F9), Color(0xFFE2E8F0)))
+        else -> Brush.verticalGradient(
+            listOf(themePreset.gradientStart, themePreset.gradientMid, themePreset.gradientEnd)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(rootBackground)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = PreviaTheme.colors.headerSurface,
+                tonalElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Volver",
+                                    tint = PreviaTheme.colors.textPrimary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = PreviaColors.Amber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Reglas por Cara",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = PreviaTheme.colors.textPrimary
+                            )
+                        }
+
+                        PreviaGlassChipButton(
+                            onClick = {
+                                val created = onAddRule()
+                                expandedRuleId = created.id
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Añadir regla",
+                                tint = PreviaTheme.colors.accentContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Añadir",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = PreviaTheme.colors.cardBorder)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PreviaGlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mostrar retos y tragos al lanzar",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = PreviaTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = "Caras disponibles: 1 al $currentSides (dado de $currentSides caras)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp
+                                ),
+                                color = PreviaTheme.colors.textMuted
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = rulesState.enabled,
+                            onCheckedChange = onToggleEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PreviaTheme.colors.onAccent,
+                                checkedTrackColor = PreviaTheme.colors.accent,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFF475569)
+                            )
+                        )
+                    }
+                }
+
+                if (sortedRules.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PreviaGlassCard(
+                            shape = RoundedCornerShape(24.dp),
+                            contentPadding = PaddingValues(28.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(PreviaTheme.colors.buttonSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = PreviaTheme.colors.textMuted,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = "Aún no has creado reglas",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PreviaTheme.colors.textPrimary
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Pulsa \"Añadir\" arriba para asignar un reto, color e icono a cualquier cara del 1 al $currentSides.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PreviaTheme.colors.textMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
+                        items(sortedRules, key = { it.id }) { rule ->
+                            val isExpanded = expandedRuleId == rule.id
+                            CollapsibleRuleCard(
+                                rule = rule,
+                                expanded = isExpanded,
+                                onExpand = { expandedRuleId = rule.id },
+                                onConfirm = { updated ->
+                                    onUpdateRule(updated)
+                                    expandedRuleId = null
+                                },
+                                onDelete = {
+                                    if (expandedRuleId == rule.id) expandedRuleId = null
+                                    onDeleteRule(rule.id)
+                                },
+                                onOpenFacePicker = { draft ->
+                                    onUpdateRule(draft)
+                                    facePickerRule = draft
+                                },
+                                onOpenColorPicker = { draft ->
+                                    onUpdateRule(draft)
+                                    colorPickerRule = draft
+                                },
+                                onOpenIconPicker = { draft ->
+                                    onUpdateRule(draft)
+                                    iconPickerRule = draft
+                                },
+                                onLiveUpdate = onUpdateRule
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            expandedRuleId = null
+                            onClearAll()
+                        }) {
+                            Text(
+                                text = "Vaciar lista",
+                                color = Color(0xFFFDA4AF),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "${sortedRules.size} ${if (sortedRules.size == 1) "regla" else "reglas"}",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                            color = PreviaTheme.colors.textMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    facePickerRule?.let { targetRule ->
+        val latest = rulesState.rules.firstOrNull { it.id == targetRule.id } ?: targetRule
+        FacePickerBottomSheet(
+            selectedFace = latest.face,
+            maxSides = currentSides,
+            accentColor = DiceRulesRepository.parseColor(latest.colorHex),
+            onFaceSelected = { face ->
+                onUpdateRule(latest.copy(face = face))
+                facePickerRule = null
+            },
+            onDismiss = { facePickerRule = null }
+        )
+    }
+
+    colorPickerRule?.let { targetRule ->
+        val latest = rulesState.rules.firstOrNull { it.id == targetRule.id } ?: targetRule
+        CustomColorPickerBottomSheet(
+            initialColor = DiceRulesRepository.parseColor(latest.colorHex),
+            recentColors = recentCustomColors,
+            onColorSelected = { selectedColor ->
+                val hex = DiceRulesRepository.colorToHex(selectedColor)
+                onRecentColorAdded(hex)
+                onUpdateRule(latest.copy(colorHex = hex))
+                colorPickerRule = null
+            },
+            onDismiss = { colorPickerRule = null }
+        )
+    }
+
+    iconPickerRule?.let { targetRule ->
+        val latest = rulesState.rules.firstOrNull { it.id == targetRule.id } ?: targetRule
+        IconPickerBottomSheet(
+            selectedIconId = latest.iconId,
+            accentColor = DiceRulesRepository.parseColor(latest.colorHex),
+            onIconSelected = { iconId ->
+                onUpdateRule(latest.copy(iconId = iconId))
+                iconPickerRule = null
+            },
+            onDismiss = { iconPickerRule = null }
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleRuleCard(
+    rule: CustomDiceRule,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onConfirm: (CustomDiceRule) -> Unit,
+    onDelete: () -> Unit,
+    onOpenFacePicker: (CustomDiceRule) -> Unit,
+    onOpenColorPicker: (CustomDiceRule) -> Unit,
+    onOpenIconPicker: (CustomDiceRule) -> Unit,
+    onLiveUpdate: (CustomDiceRule) -> Unit
+) {
+    val accentColor = DiceRulesRepository.parseColor(rule.colorHex)
+    val iconVector = DiceRulesRepository.iconFor(rule.iconId)
+    val displayTitle = rule.title.ifBlank { "Regla de Cara ${rule.face}" }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accentColor,
+        unfocusedBorderColor = PreviaTheme.colors.cardBorder,
+        focusedTextColor = PreviaTheme.colors.textPrimary,
+        unfocusedTextColor = PreviaTheme.colors.textPrimary,
+        focusedContainerColor = PreviaTheme.colors.buttonSurface,
+        unfocusedContainerColor = PreviaTheme.colors.buttonSurface,
+        cursorColor = accentColor
+    )
+
+    PreviaGlassCard(
+        shape = RoundedCornerShape(18.dp),
+        borderColor = accentColor.copy(alpha = if (expanded) 0.65f else 0.42f),
+        borderWidth = 1.5.dp,
+        containerColor = PreviaTheme.colors.cardSurface,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        if (!expanded) {
+            // Vista comprimida: icono editar azul SIN contenedor
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accentColor.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = iconVector,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "CARA ${rule.face}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = accentColor
+                    )
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = PreviaTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (rule.description.isNotBlank()) {
+                        Text(
+                            text = rule.description,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = 0.sp
+                            ),
+                            color = PreviaTheme.colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = onExpand) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Editar regla",
+                        tint = EditIconBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Fila superior: selector cómodo de cara + confirmar y borrar SIN contenedores
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accentColor.copy(alpha = 0.16f))
+                            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable { onOpenFacePicker(rule) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Cara ${rule.face}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Elegir cara",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onConfirm(rule) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Confirmar cambios",
+                                tint = PreviaColors.Emerald,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Eliminar regla",
+                                tint = Color(0xFFFDA4AF),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Inputs con mayúscula automática en la primera letra
+                OutlinedTextField(
+                    value = rule.title,
+                    onValueChange = { onLiveUpdate(rule.copy(title = it)) },
+                    placeholder = {
+                        Text("Título de la regla (ej. Toma 2 tragos)", color = PreviaTheme.colors.textMuted, fontSize = 13.sp)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = rule.description,
+                    onValueChange = { onLiveUpdate(rule.copy(description = it)) },
+                    placeholder = {
+                        Text("Descripción o detalle del reto...", color = PreviaTheme.colors.textMuted, fontSize = 12.sp)
+                    },
+                    maxLines = 2,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 1) Selector de Icono (arriba de los colores)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PreviaTheme.colors.buttonSurface)
+                        .border(1.dp, PreviaTheme.colors.cardBorder, RoundedCornerShape(12.dp))
+                        .clickable { onOpenIconPicker(rule) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(accentColor.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = iconVector,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Icono: ${DiceRulesRepository.iconLabelFor(rule.iconId)}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = PreviaTheme.colors.textPrimary
+                        )
+                    }
+                    Text(
+                        text = "Cambiar",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                        color = accentColor
+                    )
+                }
+
+                // 2) Colores debajo del icono, más grandes + círculo cuentagotas teñido con el color elegido
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    DiceRulesRepository.RULE_COLORS.forEach { preset ->
+                        val presetHex = DiceRulesRepository.colorToHex(preset.color)
+                        val selected = presetHex.equals(rule.colorHex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(preset.color.copy(alpha = if (selected) 1f else 0.78f))
+                                .border(
+                                    width = if (selected) 2.5.dp else 0.dp,
+                                    color = if (selected) PreviaTheme.colors.textPrimary else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { onLiveUpdate(rule.copy(colorHex = presetHex)) }
+                        )
+                    }
+
+                    // Círculo Custom con cuentagotas teñido con el color elegido
+                    val isCustomColor = DiceRulesRepository.RULE_COLORS.none {
+                        DiceRulesRepository.colorToHex(it.color).equals(rule.colorHex, ignoreCase = true)
+                    }
+                    val dropperTint = AccentContrastUtils.pickContrastingOnColor(accentColor)
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                            .border(
+                                width = if (isCustomColor) 2.5.dp else 1.5.dp,
+                                color = if (isCustomColor) PreviaTheme.colors.textPrimary else Color.White.copy(alpha = 0.35f),
+                                shape = CircleShape
+                            )
+                            .clickable { onOpenColorPicker(rule) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Colorize,
+                            contentDescription = "Color personalizado",
+                            tint = dropperTint,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FacePickerBottomSheet(
+    selectedFace: Int,
+    maxSides: Int,
+    accentColor: Color,
+    onFaceSelected: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val faces = remember(maxSides) { (1..maxSides).toList() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PreviaTheme.colors.sheetBackground,
+        contentColor = PreviaTheme.colors.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Elegir cara (1 – $maxSides)",
+                style = MaterialTheme.typography.titleLarge,
+                color = PreviaTheme.colors.textPrimary
+            )
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+            ) {
+                items(faces, key = { it }) { face ->
+                    val selected = face == selectedFace
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) accentColor else PreviaTheme.colors.buttonSurface
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) accentColor else PreviaTheme.colors.cardBorder,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onFaceSelected(face) }
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = face.toString(),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                            color = if (selected) AccentContrastUtils.pickContrastingOnColor(accentColor)
+                            else PreviaTheme.colors.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PreviaApp</string>
+    <string name="app_subtitle">Juegos para Tomar</string>
+    <string name="footer_responsible">Bebe con moderación • Si tomas, no manejes 🥂</string>
+
+    <string name="action_settings">Configuración</string>
+    <string name="action_back">Volver</string>
+    <string name="action_games">Juegos</string>
+    <string name="action_change_background">Cambiar fondo</string>
+
+    <string name="settings_title">Configuración</string>
+    <string name="settings_section_theme">Tema de la aplicación</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="pure_black_title">Fondo negro puro</string>
+    <string name="pure_black_desc">Usa negro absoluto (#000000) para pantallas OLED</string>
+
+    <string name="settings_section_accent">Color de acento</string>
+    <string name="accent_from_bg_title">Color según el fondo</string>
+    <string name="accent_from_bg_desc">Usa automáticamente el color principal del fondo elegido</string>
+    <string name="dynamic_colors_title">Colores dinámicos (Material You)</string>
+    <string name="dynamic_colors_desc">Adapta el acento a los colores de tu sistema</string>
+    <string name="custom_colors_label">Colores personalizados</string>
+    <string name="adaptive_contrast_title">Protección automática de contraste</string>
+    <string name="adaptive_contrast_desc">Ajusta el acento si resulta poco legible sobre el fondo</string>
+
+    <string name="settings_section_background">Fondo</string>
+    <string name="settings_section_language">Idioma</string>
+    <string name="language_title">Idioma de la aplicación</string>
+    <string name="language_system">Sistema</string>
+    <string name="language_spanish">Español</string>
+    <string name="language_english">English</string>
+
+    <string name="custom_color_title">Color personalizado</string>
+    <string name="custom_color_reset">Restablecer</string>
+    <string name="custom_color_recent">Recientes</string>
+    <string name="custom_color_cancel">Cancelar</string>
+    <string name="custom_color_apply">Aplicar</string>
+
+    <string name="bg_sheet_title">Estilo de Fondo</string>
+    <string name="bg_sheet_desc">Personaliza el ambiente de la fiesta. El cambio se aplica en toda la aplicación.</string>
+</resources>
