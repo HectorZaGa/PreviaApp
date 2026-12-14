@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,7 @@ import com.previa.app.data.DiceRulesState
 import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
+import com.previa.app.gl.BabylonDiceLoader
 import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
@@ -79,6 +81,8 @@ import com.previa.app.ui.theme.PreviaTheme
 import com.previa.app.ui.theme.expandGradientToStops
 import com.previa.app.ui.theme.resolveActivePartyTheme
 import com.previa.app.ui.theme.resolveCustomGradientColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var incomingDeepLink by mutableStateOf<SharedRulesPayload?>(null)
@@ -168,6 +172,13 @@ private fun PreviaRootApp(
     var diceIs3dMode by remember { mutableStateOf(DiceRulesRepository.loadIs3dMode(context)) }
     var diceAppearance by remember { mutableStateOf(DiceAppearanceRepository.load(context)) }
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
+
+    // Pre-calentar mallas JSON, hojas limpias y grabados 1024px en segundo plano para respuesta instantánea al entrar o cambiar de dado
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching { BabylonDiceLoader.warmUp(context.applicationContext, diceType) }
+        }
+    }
 
     fun persistRules(updated: DiceRulesState) {
         rulesState = updated

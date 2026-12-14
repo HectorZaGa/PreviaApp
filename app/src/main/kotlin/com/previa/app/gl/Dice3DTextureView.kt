@@ -211,16 +211,22 @@ private class GLRenderThread(
                 viewportDirty = false
                 renderer.resize(width, height)
             }
+            var didRebuild = false
             if (controller.dirtyConfig) {
                 controller.dirtyConfig = false
                 renderer.rebuildMesh(controller.diceType)
+                didRebuild = true
             }
             if (controller.dirtyTextures) {
                 controller.dirtyTextures = false
                 renderer.rebuildTextures(controller.diceType, controller.appearance, controller.diceCount)
+                didRebuild = true
             }
 
-            val now = SystemClock.uptimeMillis()
+            var now = SystemClock.uptimeMillis()
+            if (didRebuild && controller.rollStartTimeMs > 0L && (now - controller.rollStartTimeMs) > 40L) {
+                controller.rollStartTimeMs = now
+            }
             val elapsed = now - controller.rollStartTimeMs
             val isAnimating = controller.rollStartTimeMs > 0L && elapsed < rollDurationMs
             val progress = if (controller.rollStartTimeMs == 0L) 1f
@@ -271,9 +277,10 @@ private class DiceGLRenderer(private val context: Context) {
     private var shadowBuffer: FloatBuffer? = null
     // Hasta 3 juegos de texturas (slots 0, 1, 2 para personalización por dado o d100):
     private val texIds = IntArray(9)
+    private val uploadedNormalIsPips = arrayOfNulls<Boolean>(3)
     private var normalFlipX = 1.0f
     private var normalFlipY = 1.0f
-    private var bumpStrength = 1.35f
+    private var bumpStrength = 0.90f
     private var isMarbledFlags = floatArrayOf(0f, 0f, 0f)
 
     private val projMatrix = FloatArray(16)
@@ -348,11 +355,12 @@ private class DiceGLRenderer(private val context: Context) {
             .put(data).apply { position(0) }
 
     fun rebuildTextures(type: DiceType, appearance: DiceAppearanceState, diceCount: Int) {
-        // BabylonDiceLoader ya unifica orientación TBN y corrige X invertido de pip_normal
+        // Desnivel idéntico, sutil y biselado para números y puntos
         normalFlipX = 1.0f
         normalFlipY = 1.0f
-        bumpStrength = if (type == DiceType.D6_PIPS) 1.40f else 1.32f
+        bumpStrength = 0.90f
 
+        val isPips = type == DiceType.D6_PIPS
         val effectiveCount = if (type.isPercentilePair) 2 else diceCount.coerceIn(1, 3)
         val slots = when {
             appearance.useDefaultPerDie -> if (type.isPercentilePair) 2 else 1
@@ -368,8 +376,10 @@ private class DiceGLRenderer(private val context: Context) {
             val baseIdx = slot * 3
             uploadBitmapTexture(texIds[baseIdx], diffuse)
             diffuse.recycle()
-            uploadBitmapTexture(texIds[baseIdx + 1], normal)
-            normal.recycle()
+            if (uploadedNormalIsPips[slot] != isPips) {
+                uploadBitmapTexture(texIds[baseIdx + 1], normal)
+                uploadedNormalIsPips[slot] = isPips
+            }
             uploadBitmapTexture(texIds[baseIdx + 2], specular)
             specular.recycle()
         }
@@ -660,11 +670,11 @@ private class DiceGLRenderer(private val context: Context) {
                 vec3 N_geom = normalize(vNormal);
                 vec3 V = normalize(-vViewPos);
 
-                // Desplazamiento parallax dentro de los numeros/puntos tallados (spec.g = altura 1.0..0.0)
+                // Desplazamiento parallax sutil e igual en numeros y puntos (spec.g = altura 1.0..0.0)
                 vec3 specSample0 = texture2D(uSpecularTex, vUv).rgb;
                 float height0 = specSample0.g;
                 vec3 V_ts = normalize(vec3(dot(V, T), dot(V, B), max(dot(V, N_geom), 0.15)));
-                vec2 pUv = vUv - V_ts.xy * ((1.0 - height0) * 0.011 / max(V_ts.z, 0.38));
+                vec2 pUv = vUv - V_ts.xy * ((1.0 - height0) * 0.0042 / max(V_ts.z, 0.42));
 
                 vec3 mapN = texture2D(uNormalTex, pUv).xyz * 2.0 - 1.0;
                 mapN.x *= uNormalFlipX;
@@ -693,9 +703,9 @@ private class DiceGLRenderer(private val context: Context) {
                 float crispSpec = pow(max(dot(N, H1), 0.0), 42.0) * (0.48 - 0.10 * uIsMarbled) * specMask;
                 float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.12;
 
-                // Oclusion ambiental profunda en paredes inclinadas y fondo de cavidad
+                // Oclusion ambiental sutil e igual en paredes biseladas de cavidad
                 float slope = length(mapN.xy);
-                float cavityAO = (1.0 - smoothstep(0.10, 0.56, slope) * 0.42) * (1.0 - (1.0 - height) * 0.16);
+                float cavityAO = (1.0 - smoothstep(0.14, 0.62, slope) * 0.22) * (1.0 - (1.0 - height) * 0.08);
 
                 vec4 texColor = texture2D(uDiffuseTex, pUv);
                 vec3 ambientTerm = mix(vec3(0.28), vec3(0.44), hemi);

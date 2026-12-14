@@ -36,6 +36,7 @@ object BabylonDiceLoader {
     private var cachedPipJson: JSONObject? = null
     private val meshCache = HashMap<String, LoadedDieMesh>()
     private var cachedDorClean: CleanDorSheets? = null
+    private val engravingCache = HashMap<Boolean, EngravingPack>()
     private val marbleSwatchCache = HashMap<MarblePattern, Pair<Bitmap, Bitmap>>()
 
     private data class CleanDorSheets(
@@ -43,6 +44,22 @@ object BabylonDiceLoader {
         val diffuseGray: Bitmap,  // 512x512 normalized neutral marble veins without numbers
         val specular: Bitmap      // 512x512 healed dor_specular.jpg
     )
+
+    private data class EngravingPack(
+        val glyphAlpha: FloatArray,   // 1024x1024
+        val heightField: FloatArray,  // 1024x1024 (1.0 = superficie, 0.0 = fondo)
+        val shadowFactor: FloatArray, // 1024x1024
+        val inkShade: FloatArray,     // 1024x1024
+        val normalMap: Bitmap         // 1024x1024 cacheado (no reciclar desde renderer)
+    )
+
+    fun warmUp(context: Context, initialType: DiceType) {
+        getMesh(context, initialType, 0)
+        if (initialType.isPercentilePair) getMesh(context, initialType, 1)
+        ensureCleanDorSheets(context)
+        getEngravingPack(context, isPips = initialType == DiceType.D6_PIPS)
+        getEngravingPack(context, isPips = initialType != DiceType.D6_PIPS)
+    }
 
     private fun loadJson(context: Context, assetName: String): JSONObject {
         val text = context.assets.open("dice/$assetName").bufferedReader().use { it.readText() }
@@ -184,9 +201,68 @@ object BabylonDiceLoader {
             specCanvas.drawRect(0f, 0f, texSize.toFloat(), texSize.toFloat(), specPaint)
         }
 
-        // Cargar máscara nítida a 1024x1024 (remuestreando pip_diffuse_light con curva SDF anti-pixelado)
+        // Reutilizar máscara, campo de altura biselado y mapa normal 1024x1024 cacheados por tipo (pip vs smooth)
+        val engraving = getEngravingPack(context, isPips = type == DiceType.D6_PIPS)
+
+        val diffPx = IntArray(total)
+        diffuse.getPixels(diffPx, 0, texSize, 0, 0, texSize, texSize)
+        val specPx = IntArray(total)
+        spec.getPixels(specPx, 0, texSize, 0, 0, texSize, texSize)
+
+        val inkR = (appearance.inkColorArgb ushr 16) and 0xFF
+        val inkG = (appearance.inkColorArgb ushr 8) and 0xFF
+        val inkB = appearance.inkColorArgb and 0xFF
+
+        val glyphAlpha = engraving.glyphAlpha
+        val heightField = engraving.heightField
+        val shadowFactor = engraving.shadowFactor
+        val inkShade = engraving.inkShade
+
+        for (i in 0 until total) {
+            val a = glyphAlpha[i]
+            val sf = shadowFactor[i]
+            val baseC = diffPx[i]
+            val br = (baseC ushr 16) and 0xFF
+            val bg = (baseC ushr 8) and 0xFF
+            val bb = baseC and 0xFF
+
+            if (a <= 0.002f) {
+                if (sf < 0.996f) {
+                    val outR = (br * sf).toInt().coerceIn(0, 255)
+                    val outG = (bg * sf).toInt().coerceIn(0, 255)
+                    val outB = (bb * sf).toInt().coerceIn(0, 255)
+                    diffPx[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+                }
+            } else {
+                val isf = inkShade[i]
+                val invA = 1f - a
+                val outR = (br * sf * invA + inkR * isf * a).toInt().coerceIn(0, 255)
+                val outG = (bg * sf * invA + inkG * isf * a).toInt().coerceIn(0, 255)
+                val outB = (bb * sf * invA + inkB * isf * a).toInt().coerceIn(0, 255)
+                diffPx[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+            }
+
+            val sOrig = (specPx[i] ushr 16) and 0xFF
+            val sOut = (sOrig * (1f - a) + 28f * a).toInt().coerceIn(0, 255)
+            val hOut = (heightField[i] * 255f).toInt().coerceIn(0, 255)
+            specPx[i] = (0xFF shl 24) or (sOut shl 16) or (hOut shl 8) or sOut
+        }
+
+        diffuse.setPixels(diffPx, 0, texSize, 0, 0, texSize, texSize)
+        spec.setPixels(specPx, 0, texSize, 0, 0, texSize, texSize)
+
+        return Triple(diffuse, engraving.normalMap, spec)
+    }
+
+    @Synchronized
+    private fun getEngravingPack(context: Context, isPips: Boolean): EngravingPack {
+        engravingCache[isPips]?.let { return it }
+
+        val texSize = 1024
+        val total = texSize * texSize
+
         val rawOverlay = context.assets.open(
-            if (type == DiceType.D6_PIPS) "dice/pip_diffuse_light.png" else "dice/smooth_diffuse_light.png"
+            if (isPips) "dice/pip_diffuse_light.png" else "dice/smooth_diffuse_light.png"
         ).use { BitmapFactory.decodeStream(it) }
 
         val overlay1024 = if (rawOverlay.width != texSize || rawOverlay.height != texSize) {
@@ -200,149 +276,127 @@ object BabylonDiceLoader {
         overlay1024.recycle()
 
         val glyphAlpha = FloatArray(total)
-        if (type == DiceType.D6_PIPS) {
-            // Curva suave sobre alpha upscaled de 512->1024: círculos sin pixelado
+        if (isPips) {
+            // Transición suave anti-pixelado (sin borde abrupto) al reescalar pip_diffuse_light 512->1024
             for (i in 0 until total) {
-                val a = Color.alpha(ovPx[i]) / 255f
-                val t = ((a - 0.36f) / 0.24f).coerceIn(0f, 1f)
+                val a = ((ovPx[i] ushr 24) and 0xFF) / 255f
+                val t = ((a - 0.34f) / 0.32f).coerceIn(0f, 1f)
                 glyphAlpha[i] = t * t * (3f - 2f * t)
             }
         } else {
             for (i in 0 until total) {
-                glyphAlpha[i] = Color.alpha(ovPx[i]) / 255f
+                glyphAlpha[i] = ((ovPx[i] ushr 24) and 0xFF) / 255f
             }
         }
 
-        // Campo de altura suavizado (1.0 = superficie del dado, 0.0 = fondo del grabado tallado)
+        // Bisel suave y proporcional: pip usa radio 4 (más amplio y biselado), smooth radio 3
         val heightField = FloatArray(total) { 1f - glyphAlpha[it] }
-        boxBlurSeparable(heightField, texSize, radius = 2)
-        boxBlurSeparable(heightField, texSize, radius = 2)
+        val bevelRadius = if (isPips) 4 else 3
+        boxBlurSliding(heightField, texSize, bevelRadius)
+        boxBlurSliding(heightField, texSize, bevelRadius)
 
-        // Mezclar difuso con sombra de pared tallada + tinta nítida hundida
-        val diffPx = IntArray(total)
-        diffuse.getPixels(diffPx, 0, texSize, 0, 0, texSize, texSize)
-        val inkR = Color.red(appearance.inkColorArgb)
-        val inkG = Color.green(appearance.inkColorArgb)
-        val inkB = Color.blue(appearance.inkColorArgb)
-
+        val shadowFactor = FloatArray(total) { 1f }
+        val inkShade = FloatArray(total) { 1f }
         for (y in 0 until texSize) {
+            val sy = (y - 2).coerceAtLeast(0)
+            val rowOff = y * texSize
+            val sRowOff = sy * texSize
             for (x in 0 until texSize) {
-                val idx = y * texSize + x
-                val a = glyphAlpha[idx]
+                val idx = rowOff + x
                 val h = heightField[idx]
-
-                // Sombra de profundidad hacia el borde superior-izquierdo de la cavidad
-                val sx = (x - 3).coerceAtLeast(0)
-                val sy = (y - 3).coerceAtLeast(0)
-                val hOffset = heightField[sy * texSize + sx]
-                val innerWallShadow = ((hOffset - h).coerceAtLeast(0f) * 1.45f).coerceIn(0f, 0.52f)
-                val rimAO = if (h < 0.96f) (1f - (1f - h) * 0.26f) else 1f
-                val shadowFactor = (rimAO * (1f - innerWallShadow * 0.72f)).coerceIn(0.32f, 1f)
-
-                val baseC = diffPx[idx]
-                val br = Color.red(baseC)
-                val bg = Color.green(baseC)
-                val bb = Color.blue(baseC)
-
-                if (a <= 0.002f) {
-                    if (shadowFactor < 0.995f) {
-                        diffPx[idx] = Color.rgb(
-                            (br * shadowFactor).toInt().coerceIn(0, 255),
-                            (bg * shadowFactor).toInt().coerceIn(0, 255),
-                            (bb * shadowFactor).toInt().coerceIn(0, 255)
-                        )
-                    }
-                } else {
-                    // Tinta ligeramente sombreada en el borde interior para reforzar efecto metido/tallado
-                    val inkShade = (1f - innerWallShadow * 0.55f).coerceIn(0.45f, 1f)
-                    val ir = (inkR * inkShade)
-                    val ig = (inkG * inkShade)
-                    val ib = (inkB * inkShade)
-                    val outR = (br * shadowFactor * (1f - a) + ir * a).toInt().coerceIn(0, 255)
-                    val outG = (bg * shadowFactor * (1f - a) + ig * a).toInt().coerceIn(0, 255)
-                    val outB = (bb * shadowFactor * (1f - a) + ib * a).toInt().coerceIn(0, 255)
-                    diffPx[idx] = Color.rgb(outR, outG, outB)
+                if (h < 0.995f) {
+                    val sx = (x - 2).coerceAtLeast(0)
+                    val hOffset = heightField[sRowOff + sx]
+                    val innerWallShadow = ((hOffset - h).coerceAtLeast(0f) * 0.72f).coerceIn(0f, 0.22f)
+                    val rimAO = 1f - (1f - h) * 0.14f
+                    shadowFactor[idx] = (rimAO * (1f - innerWallShadow * 0.65f)).coerceIn(0.68f, 1f)
+                    inkShade[idx] = (1f - innerWallShadow * 0.35f).coerceIn(0.76f, 1f)
                 }
             }
         }
-        diffuse.setPixels(diffPx, 0, texSize, 0, 0, texSize, texSize)
 
-        // Empaquetar en `spec`: R = especular selectivo (mate dentro de cavidad), G = altura parallax (255..0)
-        val specPx = IntArray(total)
-        spec.getPixels(specPx, 0, texSize, 0, 0, texSize, texSize)
-        for (i in 0 until total) {
-            val sOrig = Color.red(specPx[i])
-            val a = glyphAlpha[i]
-            val sOut = (sOrig * (1f - a) + 22f * a).toInt().coerceIn(0, 255)
-            val hOut = (heightField[i].coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
-            specPx[i] = Color.rgb(sOut, hOut, sOut)
-        }
-        spec.setPixels(specPx, 0, texSize, 0, 0, texSize, texSize)
-
-        // Normal Map 1024x1024: conserva biseles de aristas del mesh + añade pared inclinada nítida 1024px en grabados
+        // Normal Map 1024x1024: conserva bisel suave de aristas del mesh y aplica pendiente biselada idéntica en puntos y números
         val rawNormal = context.assets.open(
-            if (type == DiceType.D6_PIPS) "dice/pip_normal.png" else "dice/smooth_normal.png"
+            if (isPips) "dice/pip_normal.png" else "dice/smooth_normal.png"
         ).use { BitmapFactory.decodeStream(it) }
         val normal = Bitmap.createScaledBitmap(rawNormal, texSize, texSize, true).also { rawNormal.recycle() }
         val normPx = IntArray(total)
         normal.getPixels(normPx, 0, texSize, 0, 0, texSize, texSize)
 
-        val flipPipX = type == DiceType.D6_PIPS
-        val slopeGain = if (type == DiceType.D6_PIPS) 2.9f else 2.5f
+        val flipPipX = isPips
+        val slopeGain = 1.35f
         for (y in 1 until texSize - 1) {
+            val row = y * texSize
             for (x in 1 until texSize - 1) {
-                val idx = y * texSize + x
+                val idx = row + x
                 val c = normPx[idx]
-                var bnx = ((Color.red(c) / 255f) * 2f - 1f) * (if (flipPipX) -1f else 1f)
-                var bny = (Color.green(c) / 255f) * 2f - 1f
-                val bnz = (Color.blue(c) / 255f) * 2f - 1f
+                val cr = (c ushr 16) and 0xFF
+                val cg = (c ushr 8) and 0xFF
+                val cb = c and 0xFF
+                var bnx = ((cr / 255f) * 2f - 1f) * (if (flipPipX) -1f else 1f)
+                var bny = (cg / 255f) * 2f - 1f
+                val bnz = (cb / 255f) * 2f - 1f
 
                 val gx = (heightField[idx + 1] - heightField[idx - 1]) * slopeGain
                 val gy = (heightField[idx + texSize] - heightField[idx - texSize]) * slopeGain
                 val gMag = abs(gx) + abs(gy)
 
-                if (gMag > 0.01f || heightField[idx] < 0.98f) {
-                    // Reemplazar suavemente el relieve pixelado de 512px por gradiente vectorial 1024px
-                    val blend = (gMag * 2.5f).coerceIn(0f, 1f)
-                    val anx = (-gx).coerceIn(-0.95f, 0.95f)
-                    val any = (-gy).coerceIn(-0.95f, 0.95f)
+                if (gMag > 0.008f || heightField[idx] < 0.985f) {
+                    // En pips mezclamos suave (0.70 analítico + 0.30 curvatura biselada original) y en smooth (0.85 + 0.15)
+                    val maxMix = if (isPips) 0.72f else 0.85f
+                    val blend = (gMag * 2.2f).coerceIn(0f, maxMix)
+                    val anx = (-gx).coerceIn(-0.85f, 0.85f)
+                    val any = (-gy).coerceIn(-0.85f, 0.85f)
                     bnx = bnx * (1f - blend) + anx * blend
                     bny = bny * (1f - blend) + any * blend
                 }
 
-                val nzClamped = bnz.coerceAtLeast(0.25f)
+                val nzClamped = bnz.coerceAtLeast(0.30f)
                 val len = sqrt(bnx * bnx + bny * bny + nzClamped * nzClamped).coerceAtLeast(1e-4f)
                 val outR = (((bnx / len) * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
                 val outG = (((bny / len) * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
                 val outB = (((nzClamped / len) * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
-                normPx[idx] = Color.rgb(outR, outG, outB)
+                normPx[idx] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
         }
         normal.setPixels(normPx, 0, texSize, 0, 0, texSize, texSize)
 
-        return Triple(diffuse, normal, spec)
+        return EngravingPack(
+            glyphAlpha = glyphAlpha,
+            heightField = heightField,
+            shadowFactor = shadowFactor,
+            inkShade = inkShade,
+            normalMap = normal
+        ).also { engravingCache[isPips] = it }
     }
 
-    private fun boxBlurSeparable(data: FloatArray, size: Int, radius: Int) {
+    /**
+     * Desenfoque separable O(1) por píxel con ventana deslizante (10x más rápido en 1024x1024).
+     */
+    private fun boxBlurSliding(data: FloatArray, size: Int, radius: Int) {
         val temp = FloatArray(size * size)
-        val invWin = 1f / (radius * 2 + 1)
+        val win = (radius * 2 + 1).toFloat()
+
         for (y in 0 until size) {
             val row = y * size
+            var sum = data[row] * (radius + 1)
+            for (k in 1..radius) sum += data[row + k.coerceAtMost(size - 1)]
             for (x in 0 until size) {
-                var sum = 0f
-                for (dx in -radius..radius) {
-                    sum += data[row + (x + dx).coerceIn(0, size - 1)]
-                }
-                temp[row + x] = sum * invWin
+                temp[row + x] = sum / win
+                val addIdx = (x + radius + 1).coerceAtMost(size - 1)
+                val subIdx = (x - radius).coerceAtLeast(0)
+                sum += data[row + addIdx] - data[row + subIdx]
             }
         }
+
         for (x in 0 until size) {
+            var sum = temp[x] * (radius + 1)
+            for (k in 1..radius) sum += temp[k.coerceAtMost(size - 1) * size + x]
             for (y in 0 until size) {
-                var sum = 0f
-                for (dy in -radius..radius) {
-                    sum += temp[(y + dy).coerceIn(0, size - 1) * size + x]
-                }
-                data[y * size + x] = sum * invWin
+                data[y * size + x] = sum / win
+                val addRow = (y + radius + 1).coerceAtMost(size - 1)
+                val subRow = (y - radius).coerceAtLeast(0)
+                sum += temp[addRow * size + x] - temp[subRow * size + x]
             }
         }
     }
@@ -412,80 +466,110 @@ object BabylonDiceLoader {
             }
         }
 
-        // Rellenado progresivo hacia adentro desde mármol válido vecino
+        // Rellenado BFS rápido hacia adentro desde mármol válido vecino (1 pasada en O(N))
         val filled = BooleanArray(total) { !isGlyph[it] }
         val workDiff = diffPx.copyOf()
         val workSpec = specPx.copyOf()
+        val queue = IntArray(total)
+        val queued = BooleanArray(total)
+        var qHead = 0
+        var qTail = 0
 
-        repeat(8) {
-            val nextDiff = workDiff.copyOf()
-            val nextSpec = workSpec.copyOf()
-            val nextFilled = filled.copyOf()
-            for (y in 0 until size) {
-                for (x in 0 until size) {
-                    val idx = y * size + x
-                    if (filled[idx]) continue
-                    var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
-                    for (dy in -2..2) {
-                        val ny = y + dy
-                        if (ny !in 0 until size) continue
-                        for (dx in -2..2) {
-                            val nx = x + dx
-                            if (nx !in 0 until size) continue
-                            val nIdx = ny * size + nx
-                            if (filled[nIdx] && !isBg[nIdx]) {
-                                val dc = workDiff[nIdx]
-                                rAcc += Color.red(dc)
-                                gAcc += Color.green(dc)
-                                bAcc += Color.blue(dc)
-                                sAcc += Color.red(workSpec[nIdx])
-                                n++
-                            }
+        for (y in 0 until size) {
+            val row = y * size
+            for (x in 0 until size) {
+                val idx = row + x
+                if (!isGlyph[idx]) continue
+                var hasValidNeighbor = false
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny !in 0 until size) continue
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx !in 0 until size) continue
+                        val nIdx = ny * size + nx
+                        if (filled[nIdx] && !isBg[nIdx]) {
+                            hasValidNeighbor = true
+                            break
                         }
                     }
-                    if (n > 0) {
-                        nextDiff[idx] = Color.rgb(rAcc / n, gAcc / n, bAcc / n)
-                        val sv = (sAcc / n).coerceIn(0, 255)
-                        nextSpec[idx] = Color.rgb(sv, sv, sv)
-                        nextFilled[idx] = true
+                    if (hasValidNeighbor) break
+                }
+                if (hasValidNeighbor) {
+                    queue[qTail++] = idx
+                    queued[idx] = true
+                }
+            }
+        }
+
+        while (qHead < qTail) {
+            val idx = queue[qHead++]
+            val x = idx % size
+            val y = idx / size
+            var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
+            for (dy in -1..1) {
+                val ny = y + dy
+                if (ny !in 0 until size) continue
+                for (dx in -1..1) {
+                    val nx = x + dx
+                    if (nx !in 0 until size) continue
+                    val nIdx = ny * size + nx
+                    if (filled[nIdx] && !isBg[nIdx]) {
+                        val dc = workDiff[nIdx]
+                        rAcc += (dc ushr 16) and 0xFF
+                        gAcc += (dc ushr 8) and 0xFF
+                        bAcc += dc and 0xFF
+                        sAcc += (workSpec[nIdx] ushr 16) and 0xFF
+                        n++
+                    } else if (!filled[nIdx] && !queued[nIdx]) {
+                        queue[qTail++] = nIdx
+                        queued[nIdx] = true
                     }
                 }
             }
-            nextDiff.copyInto(workDiff)
-            nextSpec.copyInto(workSpec)
-            nextFilled.copyInto(filled)
+            if (n > 0) {
+                val r = rAcc / n
+                val g = gAcc / n
+                val b = bAcc / n
+                val sv = (sAcc / n).coerceIn(0, 255)
+                workDiff[idx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                workSpec[idx] = (0xFF shl 24) or (sv shl 16) or (sv shl 8) or sv
+                filled[idx] = true
+            }
         }
 
-        // Suavizado ligero dentro de la máscara rellenada para eliminar costuras
-        repeat(2) {
-            val smDiff = workDiff.copyOf()
-            val smSpec = workSpec.copyOf()
-            for (y in 1 until size - 1) {
-                for (x in 1 until size - 1) {
-                    val idx = y * size + x
-                    if (!isGlyph[idx]) continue
-                    var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
-                    for (dy in -1..1) {
-                        for (dx in -1..1) {
-                            val nIdx = (y + dy) * size + (x + dx)
-                            if (!isBg[nIdx]) {
-                                val dc = workDiff[nIdx]
-                                rAcc += Color.red(dc); gAcc += Color.green(dc); bAcc += Color.blue(dc)
-                                sAcc += Color.red(workSpec[nIdx])
-                                n++
-                            }
+        // Suavizado único ligero dentro de la máscara rellenada
+        val smDiff = workDiff.copyOf()
+        val smSpec = workSpec.copyOf()
+        for (y in 1 until size - 1) {
+            val row = y * size
+            for (x in 1 until size - 1) {
+                val idx = row + x
+                if (!isGlyph[idx]) continue
+                var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
+                for (dy in -1..1) {
+                    for (dx in -1..1) {
+                        val nIdx = (y + dy) * size + (x + dx)
+                        if (!isBg[nIdx]) {
+                            val dc = workDiff[nIdx]
+                            rAcc += (dc ushr 16) and 0xFF
+                            gAcc += (dc ushr 8) and 0xFF
+                            bAcc += dc and 0xFF
+                            sAcc += (workSpec[nIdx] ushr 16) and 0xFF
+                            n++
                         }
                     }
-                    if (n > 0) {
-                        smDiff[idx] = Color.rgb(rAcc / n, gAcc / n, bAcc / n)
-                        val sv = (sAcc / n).coerceIn(0, 255)
-                        smSpec[idx] = Color.rgb(sv, sv, sv)
-                    }
+                }
+                if (n > 0) {
+                    val r = rAcc / n; val g = gAcc / n; val b = bAcc / n
+                    val sv = (sAcc / n).coerceIn(0, 255)
+                    smDiff[idx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    smSpec[idx] = (0xFF shl 24) or (sv shl 16) or (sv shl 8) or sv
                 }
             }
-            smDiff.copyInto(workDiff)
-            smSpec.copyInto(workSpec)
         }
+        smDiff.copyInto(workDiff)
+        smSpec.copyInto(workSpec)
 
         val cleanDiffBmp = Bitmap.createBitmap(workDiff, size, size, Bitmap.Config.ARGB_8888)
         val cleanSpecBmp = Bitmap.createBitmap(workSpec, size, size, Bitmap.Config.ARGB_8888)
