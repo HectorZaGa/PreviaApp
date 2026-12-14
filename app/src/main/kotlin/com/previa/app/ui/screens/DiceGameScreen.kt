@@ -228,10 +228,13 @@ fun DiceGameScreen(
         else -> 92.dp
     }
 
-    val targetFaceIndices = if (currentDiceType.isPercentilePair) {
-        listOf(activeValues[0].coerceIn(0, 9), activeValues[1].coerceIn(0, 9))
-    } else {
-        activeValues.map { (it - 1).coerceIn(0, currentSides - 1) }
+    val targetFaceValues3D = when {
+        currentDiceType == DiceType.D100 -> listOf(
+            activeValues[0].coerceIn(0, 9) * 10,
+            activeValues[1].coerceIn(0, 9)
+        )
+        currentDiceType == DiceType.D10 -> activeValues.map { v -> if (v == 10) 0 else v }
+        else -> activeValues
     }
 
     Column(
@@ -311,7 +314,7 @@ fun DiceGameScreen(
                     Dice3DStage(
                         diceType = currentDiceType,
                         diceCount = effectiveCount,
-                        targetValues = targetFaceIndices,
+                        targetValues = targetFaceValues3D,
                         rollTrigger = rollTrigger,
                         accentColor = PreviaTheme.colors.accent,
                         onDieTap = ::rollDice,
