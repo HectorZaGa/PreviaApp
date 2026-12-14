@@ -488,6 +488,22 @@ private fun PreviaRootApp(
                 onClearAll = {
                     persistRules(rulesState.updateActiveRules(emptyList()))
                 },
+                onImportSharedProfile = { payload ->
+                    val importedProfile = DiceRuleProfile(
+                        id = System.currentTimeMillis(),
+                        name = payload.profileName,
+                        rules = payload.rules
+                    )
+                    diceType = DiceType.fromSides(payload.sides)
+                    DiceRulesRepository.saveDiceType(context, diceType)
+                    persistRules(
+                        rulesState.copy(
+                            enabled = true,
+                            activeProfileId = importedProfile.id,
+                            profiles = rulesState.profiles + importedProfile
+                        )
+                    )
+                },
                 onBack = { showRulesScreen = false }
             )
         }

@@ -41,7 +41,8 @@ data class ResolvedDieAppearance(
     val surfaceStyle: DiceSurfaceStyle,
     val marblePattern: MarblePattern,
     val bodyColorArgb: Int,
-    val inkColorArgb: Int
+    val inkColorArgb: Int,
+    val useOriginalDorTextures: Boolean = false
 )
 
 object DiceAppearanceRepository {
@@ -104,66 +105,66 @@ object DiceAppearanceRepository {
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D4,
                     bodyColorArgb = AndroidColor.parseColor("#6D28D9"),
-                    inkColorArgb = AndroidColor.WHITE
+                    inkColorArgb = AndroidColor.WHITE,
+                    useOriginalDorTextures = true
                 )
                 DiceType.D6_NUM -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D6,
                     bodyColorArgb = AndroidColor.parseColor("#B91C1C"),
-                    inkColorArgb = AndroidColor.WHITE
+                    inkColorArgb = AndroidColor.WHITE,
+                    useOriginalDorTextures = true
                 )
                 DiceType.D8 -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D8,
                     bodyColorArgb = AndroidColor.parseColor("#2A2A32"),
-                    inkColorArgb = AndroidColor.WHITE
+                    inkColorArgb = AndroidColor.WHITE,
+                    useOriginalDorTextures = true
                 )
                 DiceType.D10 -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D10,
                     bodyColorArgb = AndroidColor.parseColor("#0F766E"),
-                    inkColorArgb = AndroidColor.WHITE
+                    inkColorArgb = AndroidColor.WHITE,
+                    useOriginalDorTextures = true
                 )
                 DiceType.D12 -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D12,
                     bodyColorArgb = AndroidColor.parseColor("#EAEAEA"),
-                    inkColorArgb = AndroidColor.parseColor("#18181B")
+                    inkColorArgb = AndroidColor.parseColor("#18181B"),
+                    useOriginalDorTextures = true
                 )
                 DiceType.D20 -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.MARBLED,
                     marblePattern = MarblePattern.D20,
                     bodyColorArgb = AndroidColor.parseColor("#1D4ED8"),
-                    inkColorArgb = AndroidColor.WHITE
+                    inkColorArgb = AndroidColor.WHITE,
+                    useOriginalDorTextures = true
                 )
                 DiceType.D100 -> if (dieIndex == 0) {
                     ResolvedDieAppearance(
                         surfaceStyle = DiceSurfaceStyle.MARBLED,
                         marblePattern = MarblePattern.D100,
                         bodyColorArgb = AndroidColor.parseColor("#E5A93B"),
-                        inkColorArgb = AndroidColor.parseColor("#18181B")
+                        inkColorArgb = AndroidColor.parseColor("#18181B"),
+                        useOriginalDorTextures = true
                     )
                 } else {
                     ResolvedDieAppearance(
                         surfaceStyle = DiceSurfaceStyle.MARBLED,
                         marblePattern = MarblePattern.D10,
                         bodyColorArgb = AndroidColor.parseColor("#0F766E"),
-                        inkColorArgb = AndroidColor.WHITE
+                        inkColorArgb = AndroidColor.WHITE,
+                        useOriginalDorTextures = true
                     )
                 }
             }
         }
 
-        val effectivePattern = if (state.marblePattern == MarblePattern.AUTO) {
-            when (diceType) {
-                DiceType.D4 -> MarblePattern.D4
-                DiceType.D6_PIPS, DiceType.D6_NUM -> MarblePattern.D6
-                DiceType.D8 -> MarblePattern.D8
-                DiceType.D10 -> MarblePattern.D10
-                DiceType.D12 -> MarblePattern.D12
-                DiceType.D20 -> MarblePattern.D20
-                DiceType.D100 -> if (dieIndex == 0) MarblePattern.D100 else MarblePattern.D10
-            }
+        val effectivePattern = if (diceType == DiceType.D6_PIPS && state.marblePattern == MarblePattern.AUTO) {
+            MarblePattern.D6
         } else {
             state.marblePattern
         }
@@ -172,7 +173,8 @@ object DiceAppearanceRepository {
             surfaceStyle = state.surfaceStyle,
             marblePattern = effectivePattern,
             bodyColorArgb = safeParseColor(state.bodyColorHex, AndroidColor.parseColor("#1D4ED8")),
-            inkColorArgb = safeParseColor(state.inkColorHex, AndroidColor.WHITE)
+            inkColorArgb = safeParseColor(state.inkColorHex, AndroidColor.WHITE),
+            useOriginalDorTextures = false
         )
     }
 

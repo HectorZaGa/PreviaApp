@@ -31,7 +31,14 @@ object BabylonDiceLoader {
     private var cachedSmoothJson: JSONObject? = null
     private var cachedPipJson: JSONObject? = null
     private val meshCache = HashMap<String, LoadedDieMesh>()
-    private val marbleSwatchCache = HashMap<MarblePattern, Bitmap>()
+    private var cachedDorClean: CleanDorSheets? = null
+    private val marbleSwatchCache = HashMap<MarblePattern, Pair<Bitmap, Bitmap>>()
+
+    private data class CleanDorSheets(
+        val diffuseColor: Bitmap, // 512x512 original colors without baked numbers
+        val diffuseGray: Bitmap,  // 512x512 normalized neutral marble veins without numbers
+        val specular: Bitmap      // 512x512 healed dor_specular.jpg
+    )
 
     private fun loadJson(context: Context, assetName: String): JSONObject {
         val text = context.assets.open("dice/$assetName").bufferedReader().use { it.readText() }
@@ -74,8 +81,8 @@ object BabylonDiceLoader {
     }
 
     /**
-     * Genera textura difusa nítida a 1024x1024 (sólida o marmolada en escala de grises tintada),
-     * con relieve/sombra interior para números y puntos, más normal map y máscara specular.
+     * Genera textura difusa nítida a 1024x1024 (colores reales diceOfRolling, mármol tintado o sólido),
+     * con cavidad hundida para números y puntos, más normal map y especular marmoleado real.
      */
     fun loadTexturePack(
         context: Context,
@@ -85,23 +92,60 @@ object BabylonDiceLoader {
         val texSize = 1024
         val diffuse = Bitmap.createBitmap(texSize, texSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(diffuse)
+        val spec = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        val specCanvas = Canvas(spec)
 
         val bodyR = Color.red(appearance.bodyColorArgb)
         val bodyG = Color.green(appearance.bodyColorArgb)
         val bodyB = Color.blue(appearance.bodyColorArgb)
 
-        if (appearance.surfaceStyle == DiceSurfaceStyle.SOLID) {
+        val sheets = if (appearance.useOriginalDorTextures || appearance.surfaceStyle == DiceSurfaceStyle.MARBLED) {
+            ensureCleanDorSheets(context)
+        } else null
+
+        if (appearance.useOriginalDorTextures && sheets != null) {
+            val copyPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(
+                sheets.diffuseColor,
+                android.graphics.Rect(0, 0, 512, 512),
+                android.graphics.Rect(0, 0, texSize, texSize),
+                copyPaint
+            )
+            specCanvas.drawBitmap(sheets.specular, 0f, 0f, copyPaint)
+        } else if (appearance.surfaceStyle == DiceSurfaceStyle.SOLID) {
             canvas.drawColor(appearance.bodyColorArgb)
-        } else {
-            val swatch = getGrayscaleMarbleSwatch(context, appearance.marblePattern)
-            val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                shader = BitmapShader(swatch, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
-                colorFilter = PorterDuffColorFilter(
-                    Color.rgb(bodyR, bodyG, bodyB),
-                    PorterDuff.Mode.MULTIPLY
+            specCanvas.drawColor(Color.rgb(212, 212, 212))
+        } else if (sheets != null) {
+            if (appearance.marblePattern == MarblePattern.AUTO && type != DiceType.D6_PIPS) {
+                val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = PorterDuffColorFilter(
+                        Color.rgb(bodyR, bodyG, bodyB),
+                        PorterDuff.Mode.MULTIPLY
+                    )
+                }
+                canvas.drawBitmap(
+                    sheets.diffuseGray,
+                    android.graphics.Rect(0, 0, 512, 512),
+                    android.graphics.Rect(0, 0, texSize, texSize),
+                    tintPaint
                 )
+                specCanvas.drawBitmap(sheets.specular, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            } else {
+                val (diffSwatch, specSwatch) = getCleanMarbleAndSpecSwatches(context, appearance.marblePattern)
+                val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    shader = BitmapShader(diffSwatch, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+                    colorFilter = PorterDuffColorFilter(
+                        Color.rgb(bodyR, bodyG, bodyB),
+                        PorterDuff.Mode.MULTIPLY
+                    )
+                }
+                canvas.drawRect(0f, 0f, texSize.toFloat(), texSize.toFloat(), tintPaint)
+
+                val specShaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    shader = BitmapShader(specSwatch, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+                }
+                specCanvas.drawRect(0f, 0f, 512f, 512f, specShaderPaint)
             }
-            canvas.drawRect(0f, 0f, texSize.toFloat(), texSize.toFloat(), tintPaint)
         }
 
         // Cargar overlay nítido (1024x1024 para números, 512->1024 para puntos)
@@ -115,26 +159,23 @@ object BabylonDiceLoader {
             rawOverlay
         }
 
-        // 1) Halo/cavidad oscura suave para que el número/punto se vea profundamente hundido
+        // 1) Cavidad oscura suave para profundidad hundida
         val cavityPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = PorterDuffColorFilter(Color.argb(145, 0, 0, 0), PorterDuff.Mode.SRC_IN)
-            maskFilter = BlurMaskFilter(3.2f, BlurMaskFilter.Blur.NORMAL)
+            colorFilter = PorterDuffColorFilter(Color.argb(155, 0, 0, 0), PorterDuff.Mode.SRC_IN)
+            maskFilter = BlurMaskFilter(3.5f, BlurMaskFilter.Blur.NORMAL)
         }
-        canvas.drawBitmap(overlay, 1.5f, 2.0f, cavityPaint)
+        canvas.drawBitmap(overlay, 1.5f, 2.2f, cavityPaint)
 
-        // 2) Tinta nítida elegida por el usuario encima
+        // 2) Tinta nítida elegida encima
         val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = PorterDuffColorFilter(appearance.inkColorArgb, PorterDuff.Mode.SRC_IN)
         }
         canvas.drawBitmap(overlay, 0f, 0f, inkPaint)
 
-        // 3) Máscara especular: brillante en el cuerpo/mármol, mate dentro de los números/puntos hundidos
-        val spec = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
-        val specCanvas = Canvas(spec)
-        specCanvas.drawColor(Color.rgb(210, 210, 210))
+        // 3) Interior de números/puntos mate en el mapa especular
         val scaledMask = Bitmap.createScaledBitmap(overlay, 512, 512, true)
         val matePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = PorterDuffColorFilter(Color.rgb(35, 35, 35), PorterDuff.Mode.SRC_IN)
+            colorFilter = PorterDuffColorFilter(Color.rgb(26, 26, 26), PorterDuff.Mode.SRC_IN)
         }
         specCanvas.drawBitmap(scaledMask, 0f, 0f, matePaint)
         scaledMask.recycle()
@@ -148,124 +189,227 @@ object BabylonDiceLoader {
     }
 
     /**
-     * Extrae de dor_diffuse.jpg (diceOfRolling) el patrón marmoleado de cada dado en escala de grises
-     * limpia (borrando los números originales de 512px) para que pueda tintarse con cualquier color.
+     * Limpia el 100% de los números antiguos horneados en dor_diffuse.jpg y dor_specular.jpg
+     * usando la máscara UV exacta de smooth_diffuse_light.png dilatada 4 px para borrar halos JPEG.
      */
     @Synchronized
-    private fun getGrayscaleMarbleSwatch(context: Context, pattern: MarblePattern): Bitmap {
-        val resolved = if (pattern == MarblePattern.AUTO) MarblePattern.D20 else pattern
-        marbleSwatchCache[resolved]?.let { return it }
+    private fun ensureCleanDorSheets(context: Context): CleanDorSheets {
+        cachedDorClean?.let { return it }
 
-        val src = context.assets.open("dice/dor_diffuse.jpg").use {
-            BitmapFactory.decodeStream(it)
-        }
+        val size = 512
+        val total = size * size
+        val rawDiff = context.assets.open("dice/dor_diffuse.jpg").use { BitmapFactory.decodeStream(it) }
+        val rawSpec = context.assets.open("dice/dor_specular.jpg").use { BitmapFactory.decodeStream(it) }
+        val rawOverlay = context.assets.open("dice/smooth_diffuse_light.png").use { BitmapFactory.decodeStream(it) }
+        val scaledOverlay = Bitmap.createScaledBitmap(rawOverlay, size, size, true)
+        rawOverlay.recycle()
 
-        // Regiones en dor_diffuse.jpg (512x512) para cada tipo de mármol
-        val (rx, ry, rw, rh, stripLightInk) = when (resolved) {
-            MarblePattern.D4 -> CropSpec(110, 48, 96, 86, stripWhite = true)
-            MarblePattern.D6 -> CropSpec(12, 345, 160, 155, stripWhite = true)
-            MarblePattern.D8 -> CropSpec(265, 220, 140, 120, stripWhite = true)
-            MarblePattern.D10 -> CropSpec(12, 145, 155, 80, stripWhite = true)
-            MarblePattern.D12 -> CropSpec(345, 10, 155, 165, stripWhite = false)
-            MarblePattern.D20 -> CropSpec(105, 225, 140, 120, stripWhite = true)
-            MarblePattern.D100, MarblePattern.AUTO -> CropSpec(185, 130, 160, 86, stripWhite = false)
-        }
+        val diffPx = IntArray(total)
+        val specPx = IntArray(total)
+        val maskPx = IntArray(total)
+        rawDiff.getPixels(diffPx, 0, size, 0, 0, size, size)
+        rawSpec.getPixels(specPx, 0, size, 0, 0, size, size)
+        scaledOverlay.getPixels(maskPx, 0, size, 0, 0, size, size)
+        rawDiff.recycle()
+        rawSpec.recycle()
+        scaledOverlay.recycle()
 
-        val w = rw.coerceAtMost(src.width - rx)
-        val h = rh.coerceAtMost(src.height - ry)
-        val pixels = IntArray(w * h)
-        src.getPixels(pixels, 0, w, rx, ry, w, h)
-        src.recycle()
-
-        // Calcular luminancia y detectar píxeles de números antiguos para limpiarlos
-        val luma = FloatArray(w * h)
-        val isArtifact = BooleanArray(w * h)
-        var sumValid = 0f
-        var countValid = 0
-
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = Color.red(c) / 255f
-            val g = Color.green(c) / 255f
-            val b = Color.blue(c) / 255f
-            val maxC = maxOf(r, g, b)
-            val minC = minOf(r, g, b)
-            val sat = if (maxC > 0.001f) (maxC - minC) / maxC else 0f
-            val y = 0.299f * r + 0.587f * g + 0.114f * b
-            luma[i] = y
-
-            // Píxeles de números pintados: muy blancos y desaturados (en dados de color) o muy negros (en d12/d100)
-            val outlier = if (stripLightInk) {
-                y > 0.68f && sat < 0.26f
-            } else {
-                y < 0.28f && sat < 0.28f
-            }
-            isArtifact[i] = outlier
-            if (!outlier) {
-                sumValid += y
-                countValid++
+        val baseMask = BooleanArray(total) { Color.alpha(maskPx[it]) > 16 }
+        val isGlyph = BooleanArray(total)
+        // Dilatación radio 4 px (cubre contorno anti-aliased y compresión JPEG)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                var hit = false
+                var dy = -4
+                while (dy <= 4 && !hit) {
+                    val ny = y + dy
+                    if (ny in 0 until size) {
+                        var dx = -4
+                        while (dx <= 4) {
+                            val nx = x + dx
+                            if (nx in 0 until size && baseMask[ny * size + nx]) {
+                                hit = true
+                                break
+                            }
+                            dx++
+                        }
+                    }
+                    dy++
+                }
+                isGlyph[y * size + x] = hit
             }
         }
 
-        val meanValid = if (countValid > 0) sumValid / countValid else 0.5f
+        // Fondo oscuro exterior entre islas UV
+        val isBg = BooleanArray(total) { i ->
+            if (isGlyph[i]) false
+            else {
+                val c = diffPx[i]
+                val s = Color.red(specPx[i])
+                s < 8 &&
+                    abs(Color.red(c) - 38) <= 8 &&
+                    abs(Color.green(c) - 38) <= 8 &&
+                    abs(Color.blue(c) - 38) <= 8
+            }
+        }
 
-        // Rellenar artefactos con vecindario válido (2 pasadas)
-        val clean = luma.copyOf()
-        repeat(3) {
-            val next = clean.copyOf()
-            for (y in 0 until h) {
-                for (x in 0 until w) {
-                    val idx = y * w + x
-                    if (!isArtifact[idx]) continue
-                    var acc = 0f
-                    var n = 0
-                    for (dy in -3..3) {
-                        for (dx in -3..3) {
-                            val nx = (x + dx).coerceIn(0, w - 1)
-                            val ny = (y + dy).coerceIn(0, h - 1)
-                            val nIdx = ny * w + nx
-                            if (!isArtifact[nIdx]) {
-                                acc += clean[nIdx]
+        // Rellenado progresivo hacia adentro desde mármol válido vecino
+        val filled = BooleanArray(total) { !isGlyph[it] }
+        val workDiff = diffPx.copyOf()
+        val workSpec = specPx.copyOf()
+
+        repeat(8) {
+            val nextDiff = workDiff.copyOf()
+            val nextSpec = workSpec.copyOf()
+            val nextFilled = filled.copyOf()
+            for (y in 0 until size) {
+                for (x in 0 until size) {
+                    val idx = y * size + x
+                    if (filled[idx]) continue
+                    var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
+                    for (dy in -2..2) {
+                        val ny = y + dy
+                        if (ny !in 0 until size) continue
+                        for (dx in -2..2) {
+                            val nx = x + dx
+                            if (nx !in 0 until size) continue
+                            val nIdx = ny * size + nx
+                            if (filled[nIdx] && !isBg[nIdx]) {
+                                val dc = workDiff[nIdx]
+                                rAcc += Color.red(dc)
+                                gAcc += Color.green(dc)
+                                bAcc += Color.blue(dc)
+                                sAcc += Color.red(workSpec[nIdx])
                                 n++
                             }
                         }
                     }
-                    next[idx] = if (n > 0) acc / n else meanValid
+                    if (n > 0) {
+                        nextDiff[idx] = Color.rgb(rAcc / n, gAcc / n, bAcc / n)
+                        val sv = (sAcc / n).coerceIn(0, 255)
+                        nextSpec[idx] = Color.rgb(sv, sv, sv)
+                        nextFilled[idx] = true
+                    }
                 }
             }
-            next.copyInto(clean)
+            nextDiff.copyInto(workDiff)
+            nextSpec.copyInto(workSpec)
+            nextFilled.copyInto(filled)
         }
 
-        // Normalizar a rango marmoleado neutro (0.58 .. 1.00) para tintar limpio con cualquier color
-        var minL = 1f
-        var maxL = 0f
-        for (v in clean) {
-            if (v < minL) minL = v
-            if (v > maxL) maxL = v
+        // Suavizado ligero dentro de la máscara rellenada para eliminar costuras
+        repeat(2) {
+            val smDiff = workDiff.copyOf()
+            val smSpec = workSpec.copyOf()
+            for (y in 1 until size - 1) {
+                for (x in 1 until size - 1) {
+                    val idx = y * size + x
+                    if (!isGlyph[idx]) continue
+                    var rAcc = 0; var gAcc = 0; var bAcc = 0; var sAcc = 0; var n = 0
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            val nIdx = (y + dy) * size + (x + dx)
+                            if (!isBg[nIdx]) {
+                                val dc = workDiff[nIdx]
+                                rAcc += Color.red(dc); gAcc += Color.green(dc); bAcc += Color.blue(dc)
+                                sAcc += Color.red(workSpec[nIdx])
+                                n++
+                            }
+                        }
+                    }
+                    if (n > 0) {
+                        smDiff[idx] = Color.rgb(rAcc / n, gAcc / n, bAcc / n)
+                        val sv = (sAcc / n).coerceIn(0, 255)
+                        smSpec[idx] = Color.rgb(sv, sv, sv)
+                    }
+                }
+            }
+            smDiff.copyInto(workDiff)
+            smSpec.copyInto(workSpec)
         }
-        val span = (maxL - minL).coerceAtLeast(0.08f)
 
-        val grayPixels = IntArray(w * h)
-        for (i in clean.indices) {
-            val norm = ((clean[i] - minL) / span).coerceIn(0f, 1f)
-            val shade = (0.56f + 0.44f * norm).coerceIn(0f, 1f)
-            val byteVal = (shade * 255f).toInt().coerceIn(0, 255)
-            grayPixels[i] = Color.rgb(byteVal, byteVal, byteVal)
+        val cleanDiffBmp = Bitmap.createBitmap(workDiff, size, size, Bitmap.Config.ARGB_8888)
+        val cleanSpecBmp = Bitmap.createBitmap(workSpec, size, size, Bitmap.Config.ARGB_8888)
+
+        // Extraer mapa marmoleado en escala de grises normalizado localmente (imagen integral)
+        // para que todas las islas (oscuras como d8 o claras como d12) tinten con la misma fuerza y vetas nítidas.
+        val lumas = FloatArray(total) { i ->
+            val c = workDiff[i]
+            (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+        }
+        val integralL = DoubleArray((size + 1) * (size + 1))
+        val integralW = IntArray((size + 1) * (size + 1))
+        val stride = size + 1
+        for (y in 0 until size) {
+            var rowL = 0.0
+            var rowW = 0
+            for (x in 0 until size) {
+                val i = y * size + x
+                if (!isBg[i]) {
+                    rowL += lumas[i]
+                    rowW += 1
+                }
+                integralL[(y + 1) * stride + (x + 1)] = integralL[y * stride + (x + 1)] + rowL
+                integralW[(y + 1) * stride + (x + 1)] = integralW[y * stride + (x + 1)] + rowW
+            }
         }
 
-        val rawSwatch = Bitmap.createBitmap(grayPixels, w, h, Bitmap.Config.ARGB_8888)
-        val scaled = Bitmap.createScaledBitmap(rawSwatch, 256, 256, true)
-        rawSwatch.recycle()
-        marbleSwatchCache[resolved] = scaled
-        return scaled
+        val rad = 32
+        val grayPx = IntArray(total)
+        for (y in 0 until size) {
+            val y0 = (y - rad).coerceAtLeast(0)
+            val y1 = (y + rad + 1).coerceAtMost(size)
+            for (x in 0 until size) {
+                val x0 = (x - rad).coerceAtLeast(0)
+                val x1 = (x + rad + 1).coerceAtMost(size)
+                val cnt = integralW[y1 * stride + x1] - integralW[y0 * stride + x1] -
+                    integralW[y1 * stride + x0] + integralW[y0 * stride + x0]
+                val sum = integralL[y1 * stride + x1] - integralL[y0 * stride + x1] -
+                    integralL[y1 * stride + x0] + integralL[y0 * stride + x0]
+                val idx = y * size + x
+                val localMean = if (cnt > 0) (sum / cnt).toFloat() else 0.5f
+                val shade = (0.76f + 1.85f * (lumas[idx] - localMean)).coerceIn(0.46f, 1.0f)
+                val b = (shade * 255f).toInt().coerceIn(0, 255)
+                grayPx[idx] = Color.rgb(b, b, b)
+            }
+        }
+        val cleanGrayBmp = Bitmap.createBitmap(grayPx, size, size, Bitmap.Config.ARGB_8888)
+
+        return CleanDorSheets(cleanDiffBmp, cleanGrayBmp, cleanSpecBmp).also { cachedDorClean = it }
+    }
+
+    @Synchronized
+    private fun getCleanMarbleAndSpecSwatches(context: Context, pattern: MarblePattern): Pair<Bitmap, Bitmap> {
+        val resolved = if (pattern == MarblePattern.AUTO) MarblePattern.D20 else pattern
+        marbleSwatchCache[resolved]?.let { return it }
+
+        val sheets = ensureCleanDorSheets(context)
+        val (rx, ry, rw, rh) = when (resolved) {
+            MarblePattern.D4 -> CropSpec(145, 72, 95, 72)
+            MarblePattern.D6 -> CropSpec(8, 360, 215, 145)
+            MarblePattern.D8 -> CropSpec(285, 240, 110, 95)
+            MarblePattern.D10 -> CropSpec(16, 148, 138, 70)
+            MarblePattern.D12 -> CropSpec(365, 78, 115, 100)
+            MarblePattern.D20, MarblePattern.AUTO -> CropSpec(85, 238, 145, 95)
+            MarblePattern.D100 -> CropSpec(198, 144, 134, 68)
+        }
+
+        val rawGrayCrop = Bitmap.createBitmap(sheets.diffuseGray, rx, ry, rw, rh)
+        val scaledGray = Bitmap.createScaledBitmap(rawGrayCrop, 384, 384, true)
+        rawGrayCrop.recycle()
+
+        val rawSpecCrop = Bitmap.createBitmap(sheets.specular, rx, ry, rw, rh)
+        val scaledSpec = Bitmap.createScaledBitmap(rawSpecCrop, 256, 256, true)
+        rawSpecCrop.recycle()
+
+        return Pair(scaledGray, scaledSpec).also { marbleSwatchCache[resolved] = it }
     }
 
     private data class CropSpec(
         val x: Int,
         val y: Int,
         val w: Int,
-        val h: Int,
-        val stripWhite: Boolean
+        val h: Int
     )
 
     private fun findMeshByName(arr: JSONArray, name: String): JSONObject? {

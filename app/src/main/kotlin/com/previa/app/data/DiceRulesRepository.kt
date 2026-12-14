@@ -334,8 +334,35 @@ object DiceRulesRepository {
         if (uri == null) return null
         if (uri.scheme != "previaapp" || uri.host != "rules") return null
         val encoded = uri.getQueryParameter("p") ?: return null
+        return decodePayloadToken(encoded)
+    }
+
+    /**
+     * Acepta cualquier mensaje pegado (WhatsApp/Telegram), URL completa previaapp://rules?p=...
+     * o token base64 directo, extrayendo el perfil compartido de forma tolerante.
+     */
+    fun decodeShareText(raw: String?): SharedRulesPayload? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+
+        val regex = Regex("""previaapp://rules\?p=([A-Za-z0-9\-_]+)""")
+        val match = regex.find(text)
+        if (match != null) {
+            return decodePayloadToken(match.groupValues[1])
+        }
+
+        val queryRegex = Regex("""[?&]p=([A-Za-z0-9\-_]+)""")
+        val queryMatch = queryRegex.find(text)
+        if (queryMatch != null) {
+            return decodePayloadToken(queryMatch.groupValues[1])
+        }
+
+        return decodePayloadToken(text)
+    }
+
+    private fun decodePayloadToken(encoded: String): SharedRulesPayload? {
         return try {
-            val bytes = Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val bytes = Base64.decode(encoded.trim(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             val obj = JSONObject(String(bytes, Charsets.UTF_8))
             val name = obj.optString("name", "Perfil compartido").ifBlank { "Perfil compartido" }
             val sides = obj.optInt("sides", 6).let { if (it in GameData.DICE_SIDES) it else 6 }

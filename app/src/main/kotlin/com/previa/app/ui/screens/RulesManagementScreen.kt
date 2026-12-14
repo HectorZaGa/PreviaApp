@@ -1,5 +1,7 @@
 package com.previa.app.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -40,12 +42,15 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,6 +86,7 @@ import com.previa.app.data.CustomDiceRule
 import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
+import com.previa.app.data.SharedRulesPayload
 import com.previa.app.ui.components.CustomColorPickerBottomSheet
 import com.previa.app.ui.components.IconPickerBottomSheet
 import com.previa.app.ui.components.PreviaGlassCard
@@ -110,6 +116,7 @@ fun RulesManagementScreen(
     onUpdateRule: (CustomDiceRule) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onClearAll: () -> Unit,
+    onImportSharedProfile: (SharedRulesPayload) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -118,6 +125,7 @@ fun RulesManagementScreen(
     var iconPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var facePickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var showProfilesSheet by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
 
     val sortedRules = remember(rulesState.rules) {
         rulesState.rules.sortedBy { it.face }
@@ -182,8 +190,19 @@ fun RulesManagementScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            IconButton(
+                                onClick = { showImportDialog = true }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Importar reglas",
+                                    tint = PreviaTheme.colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
                             IconButton(
                                 onClick = {
                                     shareRuleProfile(
@@ -507,14 +526,29 @@ fun RulesManagementScreen(
                     sides = currentSides
                 )
             },
+            onOpenImport = {
+                showProfilesSheet = false
+                showImportDialog = true
+            },
             onDeleteProfile = onDeleteProfile,
             onDismiss = { showProfilesSheet = false }
+        )
+    }
+
+    if (showImportDialog) {
+        ImportRulesDialog(
+            onImport = { payload ->
+                expandedRuleId = null
+                onImportSharedProfile(payload)
+                showImportDialog = false
+            },
+            onDismiss = { showImportDialog = false }
         )
     }
 }
 
 private fun shareRuleProfile(
-    context: android.content.Context,
+    context: Context,
     profile: DiceRuleProfile,
     sides: Int
 ) {
@@ -524,7 +558,7 @@ private fun shareRuleProfile(
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "¡Juega con mi perfil de reglas \"${profile.name}\" en PreviaApp!\n\n$link"
+                "¡Juega con mi perfil de reglas \"${profile.name}\" en PreviaApp!\n\nCopia este mensaje e impórtalo en Reglas -> Importar, o abre:\n$link"
             )
         }
         val chooser = Intent.createChooser(sendIntent, "Compartir reglas de PreviaApp").apply {
@@ -532,6 +566,101 @@ private fun shareRuleProfile(
         }
         context.startActivity(chooser)
     }
+}
+
+@Composable
+private fun ImportRulesDialog(
+    onImport: (SharedRulesPayload) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val initialClipboard = remember {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (DiceRulesRepository.decodeShareText(clip) != null) clip else ""
+    }
+    var rawText by remember { mutableStateOf(initialClipboard) }
+    val parsed = remember(rawText) { DiceRulesRepository.decodeShareText(rawText) }
+    val accent = PreviaTheme.colors.accentContent
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PreviaTheme.colors.sheetBackground,
+        titleContentColor = PreviaTheme.colors.textPrimary,
+        textContentColor = PreviaTheme.colors.textSecondary,
+        title = { Text("Importar perfil de reglas") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Pega el mensaje completo o el enlace previaapp://rules?... que te compartieron:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PreviaTheme.colors.textSecondary
+                )
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = {
+                        Text("previaapp://rules?p=...", color = PreviaTheme.colors.textMuted, fontSize = 12.sp)
+                    },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        if (clip.isNotBlank()) rawText = clip
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pegar del portapapeles", color = accent)
+                }
+
+                if (parsed != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "Detectado: \"${parsed.profileName}\" (${parsed.rules.size} reglas · dado d${parsed.sides})",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PreviaTheme.colors.textPrimary
+                        )
+                    }
+                } else if (rawText.isNotBlank()) {
+                    Text(
+                        text = "No se encontró un enlace válido de PreviaApp en ese texto.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PreviaColors.Rose
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = parsed != null,
+                onClick = { parsed?.let(onImport) }
+            ) {
+                Text("Importar", color = if (parsed != null) accent else PreviaTheme.colors.textMuted, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = PreviaTheme.colors.textMuted)
+            }
+        }
+    )
 }
 
 @Composable
@@ -897,6 +1026,7 @@ private fun RuleProfilesBottomSheet(
     onRenameProfile: (Long, String) -> Unit,
     onDuplicateProfile: (Long) -> Unit,
     onShareProfile: (DiceRuleProfile) -> Unit,
+    onOpenImport: () -> Unit,
     onDeleteProfile: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -930,11 +1060,27 @@ private fun RuleProfilesBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Perfiles de reglas",
-                style = MaterialTheme.typography.titleLarge,
-                color = PreviaTheme.colors.textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Perfiles de reglas",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PreviaTheme.colors.textPrimary
+                )
+                TextButton(onClick = onOpenImport) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Importar", color = accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
 
             // Crear nuevo perfil: botón "+" del mismo alto (56.dp) que el input
             Row(
