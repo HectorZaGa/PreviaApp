@@ -55,6 +55,8 @@ import com.previa.app.data.AppSettingsRepository
 import com.previa.app.data.AppSettingsState
 import com.previa.app.data.AppThemeMode
 import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceAppearanceRepository
+import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
@@ -160,6 +162,7 @@ private fun PreviaRootApp(
     var diceType by remember { mutableStateOf(DiceRulesRepository.loadDiceType(context)) }
     var diceCount by remember { mutableIntStateOf(DiceRulesRepository.loadCount(context)) }
     var diceIs3dMode by remember { mutableStateOf(DiceRulesRepository.loadIs3dMode(context)) }
+    var diceAppearance by remember { mutableStateOf(DiceAppearanceRepository.load(context)) }
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
 
     fun persistRules(updated: DiceRulesState) {
@@ -249,7 +252,9 @@ private fun PreviaRootApp(
                                 currentDiceType = diceType,
                                 diceCount = diceCount,
                                 is3dMode = diceIs3dMode,
+                                appearance = diceAppearance,
                                 rulesState = rulesState,
+                                recentCustomColors = settings.recentCustomColors,
                                 onDiceTypeChanged = { newType ->
                                     diceType = newType
                                     DiceRulesRepository.saveDiceType(context, newType)
@@ -268,6 +273,20 @@ private fun PreviaRootApp(
                                 onIs3dModeChanged = { is3d ->
                                     diceIs3dMode = is3d
                                     DiceRulesRepository.saveIs3dMode(context, is3d)
+                                },
+                                onAppearanceChanged = { updatedAppearance ->
+                                    diceAppearance = updatedAppearance
+                                    DiceAppearanceRepository.save(context, updatedAppearance)
+                                },
+                                onRecentColorAdded = { hex ->
+                                    onSettingsChanged(
+                                        settings.copy(
+                                            recentCustomColors = AppSettingsRepository.addRecentColor(
+                                                settings.recentCustomColors,
+                                                hex
+                                            )
+                                        )
+                                    )
                                 },
                                 onRandomSingleRuleChanged = { randomSingle ->
                                     persistRules(rulesState.copy(randomSingleRule = randomSingle))

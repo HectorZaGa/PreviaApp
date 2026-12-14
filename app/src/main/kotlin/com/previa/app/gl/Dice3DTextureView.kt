@@ -14,8 +14,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import com.previa.app.data.DiceAppearanceRepository
+import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceType
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,15 +34,15 @@ import kotlin.math.sqrt
 
 /**
  * Vista 3D en OpenGL ES 2.0 sobre TextureView transparente usando los modelos biselados
- * y mapas de normales/relieve reales CC0 de 3d-dice/dice-themes (smooth-pip y diceOfRolling).
+ * y mapas de normales/relieve reales CC0 de 3d-dice/dice-themes con personalización de color y mármol.
  */
 @Composable
 fun Dice3DStage(
     diceType: DiceType,
     diceCount: Int,
-    targetValues: List<Int>, // Valores reales de resultado (ej. 1..6, 0..9, 0..90)
+    appearance: DiceAppearanceState,
+    targetValues: List<Int>,
     rollTrigger: Int,
-    accentColor: Color,
     onDieTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -58,6 +59,7 @@ fun Dice3DStage(
             controller.updateState(
                 diceType = diceType,
                 diceCount = diceCount,
+                appearance = appearance,
                 targetValues = targetValues,
                 rollTrigger = rollTrigger
             )
@@ -73,6 +75,7 @@ fun Dice3DStage(
 private class Dice3DController {
     @Volatile var diceType: DiceType = DiceType.D6_PIPS
     @Volatile var diceCount: Int = 1
+    @Volatile var appearance: DiceAppearanceState = DiceAppearanceState()
     @Volatile var targetValues: List<Int> = listOf(6, 6, 6)
     @Volatile var lastRollTrigger: Int = 0
     @Volatile var rollStartTimeMs: Long = 0L
@@ -83,12 +86,17 @@ private class Dice3DController {
     fun updateState(
         diceType: DiceType,
         diceCount: Int,
+        appearance: DiceAppearanceState,
         targetValues: List<Int>,
         rollTrigger: Int
     ) {
         if (this.diceType != diceType) {
             this.diceType = diceType
             dirtyConfig = true
+            dirtyTextures = true
+        }
+        if (this.appearance != appearance) {
+            this.appearance = appearance
             dirtyTextures = true
         }
         this.diceCount = diceCount
@@ -206,7 +214,7 @@ private class GLRenderThread(
             }
             if (controller.dirtyTextures) {
                 controller.dirtyTextures = false
-                renderer.rebuildTextures(controller.diceType)
+                renderer.rebuildTextures(controller.diceType, controller.appearance)
             }
 
             val now = SystemClock.uptimeMillis()
@@ -253,15 +261,15 @@ private class DiceGLRenderer(private val context: Context) {
     private var dieProgram = 0
     private var shadowProgram = 0
 
-    // Hasta 2 mallas por tipo (ej. d100 + d10)
     private val vertexBuffers = arrayOfNulls<FloatBuffer>(2)
     private val loadedMeshes = arrayOfNulls<LoadedDieMesh>(2)
 
     private var shadowBuffer: FloatBuffer? = null
-    // 0: diffuse, 1: normal, 2: specular
-    private val texIds = IntArray(3)
-    private var hasSpecularTex = false
-    private var bumpStrength = 0.75f
+    // 2 juegos de texturas (slot 0 = dado normal, slot 1 = segundo dado para d100 con colores propios):
+    // indices 0,1,2 -> diff0, norm0, spec0; indices 3,4,5 -> diff1, norm1, spec1
+    private val texIds = IntArray(6)
+    private var normalFlipY = 1.0f
+    private var bumpStrength = 1.15f
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -282,7 +290,7 @@ private class DiceGLRenderer(private val context: Context) {
 
         dieProgram = createProgram(DIE_VERT_SHADER, DIE_FRAG_SHADER)
         shadowProgram = createProgram(SHADOW_VERT_SHADER, SHADOW_FRAG_SHADER)
-        GLES20.glGenTextures(3, texIds, 0)
+        GLES20.glGenTextures(6, texIds, 0)
 
         val shadowVerts = floatArrayOf(
             -1f, -1f, 0f, 0f, 0f,
@@ -334,27 +342,21 @@ private class DiceGLRenderer(private val context: Context) {
             .asFloatBuffer()
             .put(data).apply { position(0) }
 
-    fun rebuildTextures(type: DiceType) {
-        val (diffuse, normal, specular) = BabylonDiceLoader.loadTexturePack(context, type)
-        uploadBitmapTexture(texIds[0], diffuse)
-        diffuse.recycle()
+    fun rebuildTextures(type: DiceType, appearance: DiceAppearanceState) {
+        normalFlipY = if (type == DiceType.D6_PIPS) -1.0f else 1.0f
+        bumpStrength = if (type == DiceType.D6_PIPS) 1.25f else 1.15f
 
-        uploadBitmapTexture(texIds[1], normal)
-        normal.recycle()
-
-        if (specular != null) {
-            uploadBitmapTexture(texIds[2], specular)
+        val slots = if (type.isPercentilePair) 2 else 1
+        for (slot in 0 until slots) {
+            val resolved = DiceAppearanceRepository.resolveFor(appearance, type, slot)
+            val (diffuse, normal, specular) = BabylonDiceLoader.loadTexturePack(context, type, resolved)
+            val baseIdx = slot * 3
+            uploadBitmapTexture(texIds[baseIdx], diffuse)
+            diffuse.recycle()
+            uploadBitmapTexture(texIds[baseIdx + 1], normal)
+            normal.recycle()
+            uploadBitmapTexture(texIds[baseIdx + 2], specular)
             specular.recycle()
-            hasSpecularTex = true
-            bumpStrength = 0.70f
-        } else {
-            // Textura specular neutra 1x1 para smooth-pip
-            val flatSpec = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-            flatSpec.setPixel(0, 0, android.graphics.Color.rgb(185, 185, 185))
-            uploadBitmapTexture(texIds[2], flatSpec)
-            flatSpec.recycle()
-            hasSpecularTex = false
-            bumpStrength = 0.85f
         }
     }
 
@@ -407,7 +409,7 @@ private class DiceGLRenderer(private val context: Context) {
             }
         }
 
-        // 1) Sombra suave proyectada sobre la mesa
+        // 1) Sombras en la mesa
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glUseProgram(shadowProgram)
@@ -441,7 +443,7 @@ private class DiceGLRenderer(private val context: Context) {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
 
-        // 2) Dados 3D reales con Normal Mapping + Specular
+        // 2) Dados 3D con relieve hundido (Normal Mapping + Cavity AO + Specular)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glUseProgram(dieProgram)
@@ -456,26 +458,30 @@ private class DiceGLRenderer(private val context: Context) {
         val dNormTexLoc = GLES20.glGetUniformLocation(dieProgram, "uNormalTex")
         val dSpecTexLoc = GLES20.glGetUniformLocation(dieProgram, "uSpecularTex")
         val dBumpLoc = GLES20.glGetUniformLocation(dieProgram, "uBumpLevel")
+        val dFlipYLoc = GLES20.glGetUniformLocation(dieProgram, "uNormalFlipY")
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[0])
-        GLES20.glUniform1i(dDiffLoc, 0)
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[1])
-        GLES20.glUniform1i(dNormTexLoc, 1)
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[2])
-        GLES20.glUniform1i(dSpecTexLoc, 2)
         GLES20.glUniform1f(dBumpLoc, bumpStrength)
+        GLES20.glUniform1f(dFlipYLoc, normalFlipY)
 
-        val stride = 11 * 4
+        val stride = 12 * 4
 
         for (i in 0 until effectiveCount) {
             val meshSlot = if (diceType.isPercentilePair) i.coerceIn(0, 1) else 0
             val mesh = loadedMeshes[meshSlot] ?: continue
             val vb = vertexBuffers[meshSlot] ?: continue
+
+            val texBase = meshSlot * 3
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[texBase])
+            GLES20.glUniform1i(dDiffLoc, 0)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[texBase + 1])
+            GLES20.glUniform1i(dNormTexLoc, 1)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[texBase + 2])
+            GLES20.glUniform1i(dSpecTexLoc, 2)
 
             vb.position(0)
             GLES20.glEnableVertexAttribArray(dPosLoc)
@@ -485,8 +491,8 @@ private class DiceGLRenderer(private val context: Context) {
             GLES20.glVertexAttribPointer(dNormLoc, 3, GLES20.GL_FLOAT, false, stride, vb)
             vb.position(6)
             GLES20.glEnableVertexAttribArray(dTanLoc)
-            GLES20.glVertexAttribPointer(dTanLoc, 3, GLES20.GL_FLOAT, false, stride, vb)
-            vb.position(9)
+            GLES20.glVertexAttribPointer(dTanLoc, 4, GLES20.GL_FLOAT, false, stride, vb)
+            vb.position(10)
             GLES20.glEnableVertexAttribArray(dUvLoc)
             GLES20.glVertexAttribPointer(dUvLoc, 2, GLES20.GL_FLOAT, false, stride, vb)
 
@@ -496,13 +502,11 @@ private class DiceGLRenderer(private val context: Context) {
             val faceNormal = mesh.faceNormalsByValue[targetVal]
                 ?: mesh.faceNormalsByValue.values.first()
 
-            // En d4, el collider indica la cara apoyada sobre la mesa (-Z), en todos los demás apunta hacia arriba (+Z)
             val aimTowardZ = if (diceType == DiceType.D4) -1f else 1f
             computeTargetRotationMatrix(faceNormal, aimTowardZ, rotMatrix)
 
             val spinRemaining = (1f - easeOut) * 720f
             val dir = if (i % 2 == 0) 1f else -1f
-            // Pequeña variación natural de ángulo Z al reposar
             val restYawZ = (((rollSeed * 37 + i * 73) % 25) - 12).toFloat()
 
             Matrix.setIdentityM(modelMatrix, 0)
@@ -510,7 +514,6 @@ private class DiceGLRenderer(private val context: Context) {
             if (spinRemaining > 0.1f) {
                 Matrix.rotateM(modelMatrix, 0, spinRemaining * dir, 0.72f, 0.58f * dir, 0.38f)
             }
-            // Inclinación 3D sutil para lucir bordes biselados y caras laterales
             Matrix.rotateM(modelMatrix, 0, 18f, 1f, 0f, 0f)
             Matrix.rotateM(modelMatrix, 0, -20f * dir, 0f, 1f, 0f)
             Matrix.rotateM(modelMatrix, 0, restYawZ, 0f, 0f, 1f)
@@ -545,7 +548,6 @@ private class DiceGLRenderer(private val context: Context) {
             Matrix.setRotateM(outMatrix, 0, 180f, 0f, 1f, 0f)
             return
         }
-        // Eje = n x (0, 0, targetZSign) = (ny * targetZSign, -nx * targetZSign, 0)
         var ax = ny * targetZSign
         var ay = -nx * targetZSign
         val len = sqrt(ax * ax + ay * ay).coerceAtLeast(1e-5f)
@@ -575,7 +577,7 @@ private class DiceGLRenderer(private val context: Context) {
     fun release() {
         if (dieProgram != 0) GLES20.glDeleteProgram(dieProgram)
         if (shadowProgram != 0) GLES20.glDeleteProgram(shadowProgram)
-        GLES20.glDeleteTextures(3, texIds, 0)
+        GLES20.glDeleteTextures(6, texIds, 0)
     }
 
     companion object {
@@ -584,7 +586,7 @@ private class DiceGLRenderer(private val context: Context) {
             uniform mat4 uMvMatrix;
             attribute vec4 aPosition;
             attribute vec3 aNormal;
-            attribute vec3 aTangent;
+            attribute vec4 aTangent;
             attribute vec2 aUv;
             varying vec3 vNormal;
             varying vec3 vTangent;
@@ -595,11 +597,11 @@ private class DiceGLRenderer(private val context: Context) {
                 vec4 viewPos = uMvMatrix * aPosition;
                 vViewPos = viewPos.xyz;
                 vec3 N = normalize(mat3(uMvMatrix) * aNormal);
-                vec3 T = normalize(mat3(uMvMatrix) * aTangent);
+                vec3 T = normalize(mat3(uMvMatrix) * aTangent.xyz);
                 T = normalize(T - dot(T, N) * N);
                 vNormal = N;
                 vTangent = T;
-                vBitangent = cross(N, T);
+                vBitangent = cross(N, T) * aTangent.w;
                 vUv = aUv;
                 gl_Position = uMvpMatrix * aPosition;
             }
@@ -611,6 +613,7 @@ private class DiceGLRenderer(private val context: Context) {
             uniform sampler2D uNormalTex;
             uniform sampler2D uSpecularTex;
             uniform float uBumpLevel;
+            uniform float uNormalFlipY;
             varying vec3 vNormal;
             varying vec3 vTangent;
             varying vec3 vBitangent;
@@ -618,15 +621,14 @@ private class DiceGLRenderer(private val context: Context) {
             varying vec2 vUv;
             void main() {
                 vec3 mapN = texture2D(uNormalTex, vUv).xyz * 2.0 - 1.0;
-                // Mapas DirectX de dice-themes: invertir Y y escalar intensidad de relieve
-                mapN.y = -mapN.y;
+                mapN.y *= uNormalFlipY;
                 mapN.xy *= uBumpLevel;
                 mapN = normalize(mapN);
 
                 mat3 TBN = mat3(normalize(vTangent), normalize(vBitangent), normalize(vNormal));
                 vec3 N = normalize(TBN * mapN);
 
-                vec3 L1 = normalize(vec3(-0.35, 0.70, 0.72));
+                vec3 L1 = normalize(vec3(-0.35, 0.72, 0.70));
                 vec3 L2 = normalize(vec3(0.50, -0.30, 0.45));
                 vec3 V = normalize(-vViewPos);
                 vec3 H1 = normalize(L1 + V);
@@ -634,11 +636,15 @@ private class DiceGLRenderer(private val context: Context) {
                 float diff1 = max(dot(N, L1), 0.0);
                 float diff2 = max(dot(N, L2), 0.0) * 0.28;
                 float specMask = texture2D(uSpecularTex, vUv).r;
-                float spec = pow(max(dot(N, H1), 0.0), 42.0) * 0.55 * specMask;
+                float spec = pow(max(dot(N, H1), 0.0), 44.0) * 0.56 * specMask;
                 float rim = pow(1.0 - max(dot(N, V), 0.0), 2.8) * 0.14;
 
+                // Oclusión ambiental en las paredes inclinadas del grabado hundido
+                float slope = length(mapN.xy);
+                float cavityAO = 1.0 - smoothstep(0.14, 0.65, slope) * 0.34;
+
                 vec4 texColor = texture2D(uDiffuseTex, vUv);
-                vec3 lit = texColor.rgb * (0.44 + 0.64 * diff1 + diff2) + vec3(spec + rim);
+                vec3 lit = texColor.rgb * cavityAO * (0.44 + 0.64 * diff1 + diff2) + vec3(spec + rim);
                 gl_FragColor = vec4(lit, texColor.a);
             }
         """

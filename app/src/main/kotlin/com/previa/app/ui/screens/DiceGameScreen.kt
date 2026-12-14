@@ -59,10 +59,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.audio.DiceSoundPlayer
 import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
 import com.previa.app.data.DiceType
 import com.previa.app.gl.Dice3DStage
+import com.previa.app.ui.components.DiceAppearanceBottomSheet
 import com.previa.app.ui.components.DiceSettingsBottomSheet
 import com.previa.app.ui.components.PolyhedralDieView
 import com.previa.app.ui.components.PreviaGameTopBar
@@ -80,10 +82,14 @@ fun DiceGameScreen(
     currentDiceType: DiceType,
     diceCount: Int,
     is3dMode: Boolean,
+    appearance: DiceAppearanceState,
     rulesState: DiceRulesState,
+    recentCustomColors: List<String>,
     onDiceTypeChanged: (DiceType) -> Unit,
     onCountChanged: (Int) -> Unit,
     onIs3dModeChanged: (Boolean) -> Unit,
+    onAppearanceChanged: (DiceAppearanceState) -> Unit,
+    onRecentColorAdded: (String) -> Unit,
     onRandomSingleRuleChanged: (Boolean) -> Unit,
     onOpenRulesScreen: () -> Unit,
     onBack: () -> Unit,
@@ -110,6 +116,7 @@ fun DiceGameScreen(
     var rollTrigger by remember { mutableIntStateOf(0) }
     var matchedRules by remember { mutableStateOf<List<CustomDiceRule>>(emptyList()) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentDiceType, diceCount) {
         values = if (currentDiceType.isPercentilePair) listOf(0, 0, 0) else List(3) { currentSides }
@@ -266,14 +273,7 @@ fun DiceGameScreen(
                         imageVector = Icons.Rounded.Description,
                         contentDescription = "Reglas",
                         tint = Color(0xFFFCD34D),
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "Reglas",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
+                        modifier = Modifier.size(18.dp)
                     )
                     if (rulesState.enabled) {
                         Box(
@@ -283,6 +283,15 @@ fun DiceGameScreen(
                                 .background(PreviaColors.Amber)
                         )
                     }
+                }
+
+                PreviaGlassChipButton(onClick = { showAppearanceSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Casino,
+                        contentDescription = "Apariencia del dado",
+                        tint = PreviaTheme.colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 PreviaGlassChipButton(onClick = { showSettingsSheet = true }) {
@@ -314,9 +323,9 @@ fun DiceGameScreen(
                     Dice3DStage(
                         diceType = currentDiceType,
                         diceCount = effectiveCount,
+                        appearance = appearance,
                         targetValues = targetFaceValues3D,
                         rollTrigger = rollTrigger,
-                        accentColor = PreviaTheme.colors.accent,
                         onDieTap = ::rollDice,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -446,6 +455,16 @@ fun DiceGameScreen(
             onIs3dModeChanged = onIs3dModeChanged,
             onRandomSingleRuleChanged = onRandomSingleRuleChanged,
             onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showAppearanceSheet) {
+        DiceAppearanceBottomSheet(
+            appearance = appearance,
+            recentCustomColors = recentCustomColors,
+            onAppearanceChanged = onAppearanceChanged,
+            onRecentColorAdded = onRecentColorAdded,
+            onDismiss = { showAppearanceSheet = false }
         )
     }
 }
