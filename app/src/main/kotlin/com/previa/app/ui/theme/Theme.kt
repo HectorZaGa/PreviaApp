@@ -14,14 +14,23 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.previa.app.data.AppSettingsRepository
 import com.previa.app.data.AppSettingsState
 import com.previa.app.data.AppThemeMode
 import com.previa.app.data.DiceRulesRepository
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
 
 @Immutable
 data class PartyThemePreset(
@@ -102,6 +111,109 @@ val PartyThemes: List<PartyThemePreset> = listOf(
 
 fun findPartyTheme(id: String?): PartyThemePreset =
     PartyThemes.firstOrNull { it.id == id } ?: PartyThemes.first()
+
+/**
+ * Calcula un color de acento vibrante a partir de un degradado custom (1..5 colores),
+ * siguiendo la relación HSV usada en Neón Club, Verde Casino VIP, Azul Medianoche, etc.:
+ * selecciona la parada cromáticamente dominante, promedia matices cercanos (<45°)
+ * y proyecta S -> [0.68..0.94] y V -> [0.76..0.96] para contraste neón limpio.
+ */
+fun computeAccentFromGradient(colors: List<Color>): Color {
+    if (colors.isEmpty()) return PreviaColors.Fuchsia
+    val hsvList = colors.map { c ->
+        FloatArray(3).also { android.graphics.Color.colorToHSV(c.toArgb(), it) }
+    }
+
+    var bestIdx = 0
+    var bestWeight = -1f
+    var maxSat = 0f
+    hsvList.forEachIndexed { idx, hsv ->
+        val s = hsv[1]
+        val v = hsv[2]
+        if (s > maxSat) maxSat = s
+        val posBoost = if (idx == 0) 1.25f else 1.0f
+        val weight = s.pow(1.5f) * (0.35f + 0.65f * v) * posBoost
+        if (weight > bestWeight) {
+            bestWeight = weight
+            bestIdx = idx
+        }
+    }
+
+    val dom = hsvList[bestIdx]
+    if (maxSat < 0.16f) {
+        val neutralS = (maxSat * 0.6f).coerceIn(0f, 0.12f)
+        val neutralV = (0.62f + 0.25f * dom[2]).coerceIn(0.62f, 0.85f)
+        return Color.hsv(dom[0], neutralS, neutralV)
+    }
+
+    var sinAcc = 0.0
+    var cosAcc = 0.0
+    var wAcc = 0f
+    hsvList.forEachIndexed { idx, hsv ->
+        val rawDiff = abs(hsv[0] - dom[0])
+        val hueDist = minOf(rawDiff, 360f - rawDiff)
+        if (hsv[1] >= 0.16f && hueDist <= 45f) {
+            val posBoost = if (idx == 0) 1.25f else 1.0f
+            val w = hsv[1].pow(1.5f) * (0.35f + 0.65f * hsv[2]) * posBoost
+            val rad = hsv[0] * PI / 180.0
+            sinAcc += sin(rad) * w
+            cosAcc += cos(rad) * w
+            wAcc += w
+        }
+    }
+
+    val targetHue = if (wAcc > 0f) {
+        ((atan2(sinAcc, cosAcc) * 180.0 / PI).toFloat() + 360f) % 360f
+    } else {
+        dom[0]
+    }
+    val targetSat = (0.68f + 0.26f * dom[1]).coerceIn(0.68f, 0.94f)
+    val targetVal = if (dom[2] <= 0.65f) {
+        0.86f + 0.12f * (dom[2] / 0.65f)
+    } else {
+        0.96f - 0.16f * ((dom[2] - 0.65f) / 0.35f)
+    }.coerceIn(0.76f, 0.96f)
+
+    return Color.hsv(targetHue, targetSat, targetVal)
+}
+
+fun resolveCustomGradientColors(settings: AppSettingsState): List<Color> {
+    val parsed = settings.customBackgroundColors.take(5).map { DiceRulesRepository.parseColor(it) }
+    return when {
+        parsed.isEmpty() -> listOf(Color(0xFF3B0764), Color(0xFF1E1B4B))
+        parsed.size == 1 -> listOf(parsed[0], parsed[0])
+        else -> parsed
+    }
+}
+
+fun resolveActivePartyTheme(settings: AppSettingsState): PartyThemePreset {
+    if (settings.backgroundThemeId != AppSettingsRepository.CUSTOM_BG_THEME_ID) {
+        return findPartyTheme(settings.backgroundThemeId)
+    }
+    val stops = resolveCustomGradientColors(settings)
+    val mid = stops[stops.size / 2]
+    return PartyThemePreset(
+        id = AppSettingsRepository.CUSTOM_BG_THEME_ID,
+        name = "Custom",
+        description = "Degradado personalizado",
+        dotColor = computeAccentFromGradient(stops),
+        gradientStart = stops.first(),
+        gradientMid = mid,
+        gradientEnd = stops.last()
+    )
+}
+
+fun expandGradientToStops(colors: List<Color>, count: Int = 5): List<Color> {
+    if (colors.isEmpty()) return List(count) { Color.Black }
+    if (colors.size == 1 || count <= 1) return List(count) { colors.first() }
+    return List(count) { i ->
+        val t = i.toFloat() / (count - 1).toFloat()
+        val scaled = t * (colors.size - 1).toFloat()
+        val idx0 = scaled.toInt().coerceIn(0, colors.size - 2)
+        val frac = (scaled - idx0).coerceIn(0f, 1f)
+        lerp(colors[idx0], colors[idx0 + 1], frac)
+    }
+}
 
 object PreviaColors {
     val CardSurface = Color(0xA618181B)
@@ -221,7 +333,7 @@ private val PreviaTypography = Typography(
 @Composable
 fun PreviaAppTheme(
     settings: AppSettingsState,
-    preset: PartyThemePreset = findPartyTheme(settings.backgroundThemeId),
+    preset: PartyThemePreset = resolveActivePartyTheme(settings),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current

@@ -289,7 +289,7 @@ fun DiceGameScreen(
                     Icon(
                         imageVector = Icons.Rounded.Casino,
                         contentDescription = "Apariencia del dado",
-                        tint = PreviaTheme.colors.accent,
+                        tint = PreviaTheme.colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -460,6 +460,8 @@ fun DiceGameScreen(
 
     if (showAppearanceSheet) {
         DiceAppearanceBottomSheet(
+            diceType = currentDiceType,
+            effectiveCount = effectiveCount,
             appearance = appearance,
             recentCustomColors = recentCustomColors,
             onAppearanceChanged = onAppearanceChanged,

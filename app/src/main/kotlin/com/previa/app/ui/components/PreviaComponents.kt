@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.R
+import com.previa.app.data.AppSettingsRepository
 import com.previa.app.ui.theme.PartyThemePreset
 import com.previa.app.ui.theme.PartyThemes
 import com.previa.app.ui.theme.PreviaColors
@@ -173,12 +174,7 @@ fun PreviaHeader(
                             imageVector = Icons.Rounded.Settings,
                             contentDescription = stringResource(R.string.action_settings),
                             tint = PreviaTheme.colors.accentContent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.action_settings),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = PreviaTheme.colors.textPrimary
+                            modifier = Modifier.size(20.dp)
                         )
                     } else {
                         // Dentro de los juegos: solo icono de fondo (sin texto ni punto de color)
@@ -273,7 +269,9 @@ fun PreviaPrimaryButton(
 @Composable
 fun ThemeSelectorBottomSheet(
     currentThemeId: String,
+    customGradientColors: List<Color>,
     onSelectTheme: (PartyThemePreset) -> Unit,
+    onSelectCustomTheme: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -372,6 +370,73 @@ fun ThemeSelectorBottomSheet(
                             )
                             Text(
                                 text = theme.description,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp,
+                                    fontSize = 10.sp
+                                ),
+                                color = PreviaTheme.colors.textMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                item(key = AppSettingsRepository.CUSTOM_BG_THEME_ID) {
+                    val selected = currentThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID
+                    val customStops = if (customGradientColors.size >= 2) customGradientColors else {
+                        listOf(Color(0xFF3B0764), Color(0xFF1E1B4B))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (selected) PreviaTheme.colors.accentSoft
+                                else PreviaTheme.colors.buttonSurface
+                            )
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) PreviaTheme.colors.accentContent else PreviaTheme.colors.cardBorder,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable(onClick = onSelectCustomTheme)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Brush.linearGradient(customStops))
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.25f),
+                                    RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.custom_bg_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = PreviaTheme.colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = stringResource(R.string.custom_bg_desc),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Normal,
                                     letterSpacing = 0.sp,

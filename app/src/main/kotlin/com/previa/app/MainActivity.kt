@@ -63,6 +63,7 @@ import com.previa.app.data.DiceRulesState
 import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
+import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
 import com.previa.app.ui.screens.DiceGameScreen
@@ -75,7 +76,9 @@ import com.previa.app.ui.screens.SpinBottleScreen
 import com.previa.app.ui.screens.TruthOrDareScreen
 import com.previa.app.ui.theme.PreviaAppTheme
 import com.previa.app.ui.theme.PreviaTheme
-import com.previa.app.ui.theme.findPartyTheme
+import com.previa.app.ui.theme.expandGradientToStops
+import com.previa.app.ui.theme.resolveActivePartyTheme
+import com.previa.app.ui.theme.resolveCustomGradientColors
 
 class MainActivity : ComponentActivity() {
     private var incomingDeepLink by mutableStateOf<SharedRulesPayload?>(null)
@@ -152,10 +155,11 @@ private fun PreviaRootApp(
     onSettingsChanged: (AppSettingsState) -> Unit
 ) {
     val context = LocalContext.current
-    val preset = findPartyTheme(settings.backgroundThemeId)
+    val preset = resolveActivePartyTheme(settings)
 
     var currentScreen by remember { mutableStateOf(PreviaScreen.Menu) }
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showCustomBgPicker by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showRulesScreen by remember { mutableStateOf(false) }
 
@@ -172,26 +176,20 @@ private fun PreviaRootApp(
 
     val isDark = PreviaTheme.colors.isDarkTheme
     val pureBlack = PreviaTheme.colors.isPureBlack
+    val customStops = resolveCustomGradientColors(settings)
 
-    val targetStart = when {
-        pureBlack -> Color.Black
-        !isDark -> Color(0xFFF1F5F9)
-        else -> preset.gradientStart
-    }
-    val targetMid = when {
-        pureBlack -> Color.Black
-        !isDark -> Color(0xFFE2E8F0)
-        else -> preset.gradientMid
-    }
-    val targetEnd = when {
-        pureBlack -> Color.Black
-        !isDark -> Color(0xFFF8FAFC)
-        else -> preset.gradientEnd
+    val targetStops = when {
+        pureBlack -> List(5) { Color.Black }
+        !isDark -> listOf(Color(0xFFF1F5F9), Color(0xFFE9EEF5), Color(0xFFE2E8F0), Color(0xFFEEF2F6), Color(0xFFF8FAFC))
+        settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID -> expandGradientToStops(customStops, 5)
+        else -> expandGradientToStops(listOf(preset.gradientStart, preset.gradientMid, preset.gradientEnd), 5)
     }
 
-    val startColor by animateColorAsState(targetStart, tween(500), label = "bgStart")
-    val midColor by animateColorAsState(targetMid, tween(500), label = "bgMid")
-    val endColor by animateColorAsState(targetEnd, tween(500), label = "bgEnd")
+    val bgStop0 by animateColorAsState(targetStops[0], tween(500), label = "bg0")
+    val bgStop1 by animateColorAsState(targetStops[1], tween(500), label = "bg1")
+    val bgStop2 by animateColorAsState(targetStops[2], tween(500), label = "bg2")
+    val bgStop3 by animateColorAsState(targetStops[3], tween(500), label = "bg3")
+    val bgStop4 by animateColorAsState(targetStops[4], tween(500), label = "bg4")
 
     BackHandler(enabled = currentScreen != PreviaScreen.Menu && !showRulesScreen && !showSettingsScreen) {
         currentScreen = PreviaScreen.Menu
@@ -202,7 +200,7 @@ private fun PreviaRootApp(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(startColor, midColor, endColor)
+                    colors = listOf(bgStop0, bgStop1, bgStop2, bgStop3, bgStop4)
                 )
             )
     ) {
@@ -556,11 +554,33 @@ private fun PreviaRootApp(
         if (showThemeSheet) {
             ThemeSelectorBottomSheet(
                 currentThemeId = settings.backgroundThemeId,
+                customGradientColors = customStops,
                 onSelectTheme = { selected ->
                     onSettingsChanged(settings.copy(backgroundThemeId = selected.id))
                     showThemeSheet = false
                 },
+                onSelectCustomTheme = {
+                    onSettingsChanged(settings.copy(backgroundThemeId = AppSettingsRepository.CUSTOM_BG_THEME_ID))
+                    showThemeSheet = false
+                    showCustomBgPicker = true
+                },
                 onDismiss = { showThemeSheet = false }
+            )
+        }
+
+        if (showCustomBgPicker) {
+            CustomGradientPickerBottomSheet(
+                initialGradientColors = settings.customBackgroundColors,
+                onGradientSelected = { chosen ->
+                    onSettingsChanged(
+                        settings.copy(
+                            backgroundThemeId = AppSettingsRepository.CUSTOM_BG_THEME_ID,
+                            customBackgroundColors = chosen
+                        )
+                    )
+                    showCustomBgPicker = false
+                },
+                onDismiss = { showCustomBgPicker = false }
             )
         }
     }

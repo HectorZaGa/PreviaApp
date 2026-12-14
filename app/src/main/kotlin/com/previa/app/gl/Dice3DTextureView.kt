@@ -95,11 +95,14 @@ private class Dice3DController {
             dirtyConfig = true
             dirtyTextures = true
         }
+        if (this.diceCount != diceCount) {
+            this.diceCount = diceCount
+            dirtyTextures = true
+        }
         if (this.appearance != appearance) {
             this.appearance = appearance
             dirtyTextures = true
         }
-        this.diceCount = diceCount
         this.targetValues = targetValues
         if (rollTrigger != lastRollTrigger) {
             lastRollTrigger = rollTrigger
@@ -214,7 +217,7 @@ private class GLRenderThread(
             }
             if (controller.dirtyTextures) {
                 controller.dirtyTextures = false
-                renderer.rebuildTextures(controller.diceType, controller.appearance)
+                renderer.rebuildTextures(controller.diceType, controller.appearance, controller.diceCount)
             }
 
             val now = SystemClock.uptimeMillis()
@@ -226,6 +229,7 @@ private class GLRenderThread(
             renderer.drawFrame(
                 diceType = controller.diceType,
                 diceCount = controller.diceCount,
+                appearance = controller.appearance,
                 targetValues = controller.targetValues,
                 progress = progress,
                 rollSeed = controller.lastRollTrigger
@@ -265,13 +269,12 @@ private class DiceGLRenderer(private val context: Context) {
     private val loadedMeshes = arrayOfNulls<LoadedDieMesh>(2)
 
     private var shadowBuffer: FloatBuffer? = null
-    // 2 juegos de texturas (slot 0 = dado normal, slot 1 = segundo dado para d100 con colores propios):
-    // indices 0,1,2 -> diff0, norm0, spec0; indices 3,4,5 -> diff1, norm1, spec1
-    private val texIds = IntArray(6)
+    // Hasta 3 juegos de texturas (slots 0, 1, 2 para personalización por dado o d100):
+    private val texIds = IntArray(9)
     private var normalFlipX = 1.0f
     private var normalFlipY = 1.0f
-    private var bumpStrength = 1.15f
-    private var isMarbledFlags = floatArrayOf(0f, 0f)
+    private var bumpStrength = 1.35f
+    private var isMarbledFlags = floatArrayOf(0f, 0f, 0f)
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -292,7 +295,7 @@ private class DiceGLRenderer(private val context: Context) {
 
         dieProgram = createProgram(DIE_VERT_SHADER, DIE_FRAG_SHADER)
         shadowProgram = createProgram(SHADOW_VERT_SHADER, SHADOW_FRAG_SHADER)
-        GLES20.glGenTextures(6, texIds, 0)
+        GLES20.glGenTextures(9, texIds, 0)
 
         val shadowVerts = floatArrayOf(
             -1f, -1f, 0f, 0f, 0f,
@@ -344,13 +347,18 @@ private class DiceGLRenderer(private val context: Context) {
             .asFloatBuffer()
             .put(data).apply { position(0) }
 
-    fun rebuildTextures(type: DiceType, appearance: DiceAppearanceState) {
-        // pip_normal.png tiene X invertido respecto a TBN OpenGL; ambos tienen Y concavo (+1.0)
-        normalFlipX = if (type == DiceType.D6_PIPS) -1.0f else 1.0f
+    fun rebuildTextures(type: DiceType, appearance: DiceAppearanceState, diceCount: Int) {
+        // BabylonDiceLoader ya unifica orientación TBN y corrige X invertido de pip_normal
+        normalFlipX = 1.0f
         normalFlipY = 1.0f
-        bumpStrength = if (type == DiceType.D6_PIPS) 1.25f else 1.10f
+        bumpStrength = if (type == DiceType.D6_PIPS) 1.40f else 1.32f
 
-        val slots = if (type.isPercentilePair) 2 else 1
+        val effectiveCount = if (type.isPercentilePair) 2 else diceCount.coerceIn(1, 3)
+        val slots = when {
+            appearance.useDefaultPerDie -> if (type.isPercentilePair) 2 else 1
+            appearance.customizePerDie -> effectiveCount
+            else -> 1
+        }
         for (slot in 0 until slots) {
             val resolved = DiceAppearanceRepository.resolveFor(appearance, type, slot)
             isMarbledFlags[slot] = if (resolved.useOriginalDorTextures ||
@@ -380,6 +388,7 @@ private class DiceGLRenderer(private val context: Context) {
     fun drawFrame(
         diceType: DiceType,
         diceCount: Int,
+        appearance: DiceAppearanceState,
         targetValues: List<Int>,
         progress: Float,
         rollSeed: Int
@@ -481,9 +490,15 @@ private class DiceGLRenderer(private val context: Context) {
             val mesh = loadedMeshes[meshSlot] ?: continue
             val vb = vertexBuffers[meshSlot] ?: continue
 
-            GLES20.glUniform1f(dMarbleLoc, isMarbledFlags[meshSlot])
+            val texSlot = when {
+                appearance.useDefaultPerDie -> if (diceType.isPercentilePair) i.coerceIn(0, 1) else 0
+                appearance.customizePerDie -> i.coerceIn(0, 2)
+                else -> 0
+            }
 
-            val texBase = meshSlot * 3
+            GLES20.glUniform1f(dMarbleLoc, isMarbledFlags[texSlot])
+
+            val texBase = texSlot * 3
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[texBase])
             GLES20.glUniform1i(dDiffLoc, 0)
@@ -591,7 +606,7 @@ private class DiceGLRenderer(private val context: Context) {
     fun release() {
         if (dieProgram != 0) GLES20.glDeleteProgram(dieProgram)
         if (shadowProgram != 0) GLES20.glDeleteProgram(shadowProgram)
-        GLES20.glDeleteTextures(6, texIds, 0)
+        GLES20.glDeleteTextures(9, texIds, 0)
     }
 
     companion object {
@@ -640,36 +655,49 @@ private class DiceGLRenderer(private val context: Context) {
             varying vec3 vWorldNormal;
             varying vec2 vUv;
             void main() {
-                vec3 mapN = texture2D(uNormalTex, vUv).xyz * 2.0 - 1.0;
+                vec3 T = normalize(vTangent);
+                vec3 B = normalize(vBitangent);
+                vec3 N_geom = normalize(vNormal);
+                vec3 V = normalize(-vViewPos);
+
+                // Desplazamiento parallax dentro de los numeros/puntos tallados (spec.g = altura 1.0..0.0)
+                vec3 specSample0 = texture2D(uSpecularTex, vUv).rgb;
+                float height0 = specSample0.g;
+                vec3 V_ts = normalize(vec3(dot(V, T), dot(V, B), max(dot(V, N_geom), 0.15)));
+                vec2 pUv = vUv - V_ts.xy * ((1.0 - height0) * 0.011 / max(V_ts.z, 0.38));
+
+                vec3 mapN = texture2D(uNormalTex, pUv).xyz * 2.0 - 1.0;
                 mapN.x *= uNormalFlipX;
                 mapN.y *= uNormalFlipY;
                 mapN.xy *= uBumpLevel;
                 mapN = normalize(mapN);
 
-                mat3 TBN = mat3(normalize(vTangent), normalize(vBitangent), normalize(vNormal));
+                mat3 TBN = mat3(T, B, N_geom);
                 vec3 N = normalize(TBN * mapN);
 
                 // Iluminacion estilo dice-box lights.js (DirectionalLight arriba-izquierda + HemisphericLight)
                 vec3 L1 = normalize(vec3(-0.32, 0.78, 0.54));
                 vec3 L2 = normalize(vec3(0.45, 0.35, -0.35));
-                vec3 V = normalize(-vViewPos);
                 vec3 H1 = normalize(L1 + V);
 
                 float diff1 = max(dot(N, L1), 0.0);
                 float diff2 = max(dot(N, L2), 0.0) * 0.24;
                 float hemi = 0.5 + 0.5 * vWorldNormal.y;
 
-                float specMask = texture2D(uSpecularTex, vUv).r;
-                // En marmoleado (diceOfRolling specularPower=1), las vetas claras crean un brillo perlado amplio + destello nitido
-                float pearlSpec = pow(max(dot(N, H1), 0.0), 8.0) * 0.42 * specMask * uIsMarbled;
+                vec3 specSample = texture2D(uSpecularTex, pUv).rgb;
+                float specMask = specSample.r;
+                float height = specSample.g;
+
+                // En marmoleado (diceOfRolling specularPower=1), contraste perlado fuerte entre vetas brillantes y mate
+                float pearlSpec = pow(max(dot(N, H1), 0.0), 8.0) * 0.44 * specMask * uIsMarbled;
                 float crispSpec = pow(max(dot(N, H1), 0.0), 42.0) * (0.48 - 0.10 * uIsMarbled) * specMask;
                 float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.12;
 
-                // Oclusion ambiental en las paredes inclinadas del grabado hundido
+                // Oclusion ambiental profunda en paredes inclinadas y fondo de cavidad
                 float slope = length(mapN.xy);
-                float cavityAO = 1.0 - smoothstep(0.14, 0.65, slope) * 0.36;
+                float cavityAO = (1.0 - smoothstep(0.10, 0.56, slope) * 0.42) * (1.0 - (1.0 - height) * 0.16);
 
-                vec4 texColor = texture2D(uDiffuseTex, vUv);
+                vec4 texColor = texture2D(uDiffuseTex, pUv);
                 vec3 ambientTerm = mix(vec3(0.28), vec3(0.44), hemi);
                 vec3 lit = texColor.rgb * cavityAO * (ambientTerm + 0.65 * diff1 + diff2) + vec3(pearlSpec + crispSpec + rim);
                 gl_FragColor = vec4(lit, texColor.a);

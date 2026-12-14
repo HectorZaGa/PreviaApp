@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +63,8 @@ import androidx.compose.ui.unit.sp
 import com.previa.app.data.DiceAppearanceRepository
 import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceSurfaceStyle
+import com.previa.app.data.DiceType
+import com.previa.app.data.DieSlotAppearance
 import com.previa.app.data.MarblePattern
 import com.previa.app.ui.theme.PreviaTheme
 
@@ -72,6 +76,8 @@ private enum class ActiveColorTarget {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiceAppearanceBottomSheet(
+    diceType: DiceType,
+    effectiveCount: Int,
     appearance: DiceAppearanceState,
     recentCustomColors: List<String>,
     onAppearanceChanged: (DiceAppearanceState) -> Unit,
@@ -82,8 +88,43 @@ fun DiceAppearanceBottomSheet(
     val accent = PreviaTheme.colors.accent
     var activeColorTarget by remember { mutableStateOf<ActiveColorTarget?>(null) }
 
-    val bodyColor = remember(appearance.bodyColorHex) { parseSafeColor(appearance.bodyColorHex, Color(0xFF1D4ED8)) }
-    val inkColor = remember(appearance.inkColorHex) { parseSafeColor(appearance.inkColorHex, Color.White) }
+    // -1 = Todos juntos; 0..2 = Dado individual (o Decenas/Unidades para d100)
+    var selectedTargetIdx by remember(effectiveCount) {
+        mutableIntStateOf(
+            if (effectiveCount > 1 && appearance.customizePerDie) 0 else -1
+        )
+    }
+
+    val editingSlot: DieSlotAppearance = if (effectiveCount > 1 && selectedTargetIdx >= 0) {
+        appearance.slotAt(selectedTargetIdx)
+    } else {
+        appearance.asSharedSlot()
+    }
+
+    fun applySlotEdit(transform: (DieSlotAppearance) -> DieSlotAppearance) {
+        val updatedSlot = transform(editingSlot)
+        if (effectiveCount > 1 && selectedTargetIdx >= 0) {
+            onAppearanceChanged(appearance.withSlotUpdated(selectedTargetIdx, updatedSlot))
+        } else {
+            onAppearanceChanged(
+                appearance.copy(
+                    useDefaultPerDie = false,
+                    customizePerDie = false,
+                    surfaceStyle = updatedSlot.surfaceStyle,
+                    marblePattern = updatedSlot.marblePattern,
+                    bodyColorHex = updatedSlot.bodyColorHex,
+                    inkColorHex = updatedSlot.inkColorHex
+                )
+            )
+        }
+    }
+
+    val bodyColor = remember(editingSlot.bodyColorHex) {
+        parseSafeColor(editingSlot.bodyColorHex, Color(0xFF1D4ED8))
+    }
+    val inkColor = remember(editingSlot.inkColorHex) {
+        parseSafeColor(editingSlot.inkColorHex, Color.White)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -109,7 +150,6 @@ fun DiceAppearanceBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Cabecera
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -188,14 +228,90 @@ fun DiceAppearanceBottomSheet(
                 )
             }
 
-            // Controles personalizados (atenuados pero interactivos para desactivar modo clásico si el usuario los toca)
+            // Selector individual cuando hay 2 o 3 dados (incluyendo d100)
+            if (effectiveCount > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "DADO A PERSONALIZAR",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color.White.copy(alpha = 0.58f),
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        val targets = buildList {
+                            add(-1 to "Todos")
+                            for (i in 0 until effectiveCount) {
+                                val title = if (diceType.isPercentilePair) {
+                                    if (i == 0) "Decenas" else "Unidades"
+                                } else {
+                                    "Dado ${i + 1}"
+                                }
+                                add(i to title)
+                            }
+                        }
+                        targets.forEach { (idx, label) ->
+                            val isSelected = !appearance.useDefaultPerDie && (
+                                (idx == -1 && !appearance.customizePerDie && selectedTargetIdx == -1) ||
+                                    (idx >= 0 && selectedTargetIdx == idx)
+                                )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSelected) accent else Color.Transparent)
+                                    .clickable {
+                                        selectedTargetIdx = idx
+                                        if (idx == -1) {
+                                            onAppearanceChanged(
+                                                appearance.copy(
+                                                    useDefaultPerDie = false,
+                                                    customizePerDie = false
+                                                )
+                                            )
+                                        } else {
+                                            onAppearanceChanged(
+                                                appearance.copy(
+                                                    useDefaultPerDie = false,
+                                                    customizePerDie = true
+                                                )
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.68f)
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Controles personalizados
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (appearance.useDefaultPerDie) 0.52f else 1f),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Tipo de textura: Sólido vs Marmoleado
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "ACABADO DE SUPERFICIE",
@@ -216,38 +332,27 @@ fun DiceAppearanceBottomSheet(
                     ) {
                         SurfaceStyleTab(
                             label = "Sólido",
-                            selected = appearance.surfaceStyle == DiceSurfaceStyle.SOLID,
+                            selected = editingSlot.surfaceStyle == DiceSurfaceStyle.SOLID,
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                onAppearanceChanged(
-                                    appearance.copy(
-                                        useDefaultPerDie = false,
-                                        surfaceStyle = DiceSurfaceStyle.SOLID
-                                    )
-                                )
+                                applySlotEdit { it.copy(surfaceStyle = DiceSurfaceStyle.SOLID) }
                             }
                         )
                         SurfaceStyleTab(
                             label = "Marmoleado",
-                            selected = appearance.surfaceStyle == DiceSurfaceStyle.MARBLED,
+                            selected = editingSlot.surfaceStyle == DiceSurfaceStyle.MARBLED,
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                onAppearanceChanged(
-                                    appearance.copy(
-                                        useDefaultPerDie = false,
-                                        surfaceStyle = DiceSurfaceStyle.MARBLED
-                                    )
-                                )
+                                applySlotEdit { it.copy(surfaceStyle = DiceSurfaceStyle.MARBLED) }
                             }
                         )
                     }
                 }
 
-                // Selector de patrón marmoleado
                 AnimatedVisibility(
-                    visible = appearance.surfaceStyle == DiceSurfaceStyle.MARBLED,
+                    visible = editingSlot.surfaceStyle == DiceSurfaceStyle.MARBLED,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically()
                 ) {
@@ -270,16 +375,15 @@ fun DiceAppearanceBottomSheet(
                                 MarblePatternChip(
                                     pattern = pattern,
                                     tintColor = bodyColor,
-                                    selected = appearance.marblePattern == pattern,
+                                    selected = editingSlot.marblePattern == pattern,
                                     accent = accent,
                                     onClick = {
-                                        onAppearanceChanged(
-                                            appearance.copy(
-                                                useDefaultPerDie = false,
+                                        applySlotEdit {
+                                            it.copy(
                                                 surfaceStyle = DiceSurfaceStyle.MARBLED,
                                                 marblePattern = pattern
                                             )
-                                        )
+                                        }
                                     }
                                 )
                             }
@@ -287,38 +391,26 @@ fun DiceAppearanceBottomSheet(
                     }
                 }
 
-                // Color del dado
                 ColorSelectorSection(
                     title = "COLOR DEL DADO",
-                    selectedHex = appearance.bodyColorHex,
+                    selectedHex = editingSlot.bodyColorHex,
                     presets = DiceAppearanceRepository.BODY_COLOR_PRESETS,
                     accent = accent,
                     onPresetSelected = { hex ->
-                        onAppearanceChanged(
-                            appearance.copy(
-                                useDefaultPerDie = false,
-                                bodyColorHex = hex
-                            )
-                        )
+                        applySlotEdit { it.copy(bodyColorHex = hex) }
                     },
                     onOpenCustomPicker = {
                         activeColorTarget = ActiveColorTarget.BODY
                     }
                 )
 
-                // Color de números y puntos
                 ColorSelectorSection(
                     title = "COLOR DE NÚMEROS Y PUNTOS",
-                    selectedHex = appearance.inkColorHex,
+                    selectedHex = editingSlot.inkColorHex,
                     presets = DiceAppearanceRepository.INK_COLOR_PRESETS,
                     accent = accent,
                     onPresetSelected = { hex ->
-                        onAppearanceChanged(
-                            appearance.copy(
-                                useDefaultPerDie = false,
-                                inkColorHex = hex
-                            )
-                        )
+                        applySlotEdit { it.copy(inkColorHex = hex) }
                     },
                     onOpenCustomPicker = {
                         activeColorTarget = ActiveColorTarget.INK
@@ -368,18 +460,8 @@ fun DiceAppearanceBottomSheet(
                 val hex = String.format("#%06X", 0xFFFFFF and color.toArgb())
                 onRecentColorAdded(hex)
                 when (target) {
-                    ActiveColorTarget.BODY -> onAppearanceChanged(
-                        appearance.copy(
-                            useDefaultPerDie = false,
-                            bodyColorHex = hex
-                        )
-                    )
-                    ActiveColorTarget.INK -> onAppearanceChanged(
-                        appearance.copy(
-                            useDefaultPerDie = false,
-                            inkColorHex = hex
-                        )
-                    )
+                    ActiveColorTarget.BODY -> applySlotEdit { it.copy(bodyColorHex = hex) }
+                    ActiveColorTarget.INK -> applySlotEdit { it.copy(inkColorHex = hex) }
                 }
                 activeColorTarget = null
             },
@@ -444,7 +526,7 @@ private fun MarblePatternChip(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
         ) {
             MarblePreviewSwatch(pattern = pattern, baseColor = tintColor)
         }
@@ -460,60 +542,122 @@ private fun MarblePatternChip(
     }
 }
 
+/**
+ * Icono/muestra distintiva para cada textura:
+ * Auto (oleaje clásico), Carrara (vetas finas), Vórtice (espiral), Magma (grietas Voronoi),
+ * Ágata (anillos), Ónix (humo bipartito), Nácar (facetas cristalinas), Estelar (chispas metálicas).
+ */
 @Composable
 private fun MarblePreviewSwatch(
     pattern: MarblePattern,
     baseColor: Color
 ) {
     val light = Color(
-        red = (baseColor.red + (1f - baseColor.red) * 0.45f).coerceIn(0f, 1f),
-        green = (baseColor.green + (1f - baseColor.green) * 0.45f).coerceIn(0f, 1f),
-        blue = (baseColor.blue + (1f - baseColor.blue) * 0.45f).coerceIn(0f, 1f),
+        red = (baseColor.red + (1f - baseColor.red) * 0.52f).coerceIn(0f, 1f),
+        green = (baseColor.green + (1f - baseColor.green) * 0.52f).coerceIn(0f, 1f),
+        blue = (baseColor.blue + (1f - baseColor.blue) * 0.52f).coerceIn(0f, 1f),
         alpha = 1f
     )
     val dark = Color(
-        red = (baseColor.red * 0.48f).coerceIn(0f, 1f),
-        green = (baseColor.green * 0.48f).coerceIn(0f, 1f),
-        blue = (baseColor.blue * 0.48f).coerceIn(0f, 1f),
+        red = (baseColor.red * 0.42f).coerceIn(0f, 1f),
+        green = (baseColor.green * 0.42f).coerceIn(0f, 1f),
+        blue = (baseColor.blue * 0.42f).coerceIn(0f, 1f),
         alpha = 1f
     )
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(light, baseColor, dark),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
-        )
-        val seed = pattern.ordinal + 1
-        val path = Path().apply {
-            moveTo(0f, size.height * (0.25f + (seed % 3) * 0.15f))
-            cubicTo(
-                size.width * 0.35f, size.height * (0.1f * (seed % 4)),
-                size.width * 0.65f, size.height * 0.85f,
-                size.width, size.height * (0.3f + (seed % 2) * 0.3f)
-            )
-            lineTo(size.width, size.height)
-            lineTo(0f, size.height)
-            close()
+        val w = size.width
+        val h = size.height
+        when (pattern) {
+            MarblePattern.AUTO -> {
+                drawRect(Brush.linearGradient(listOf(light, baseColor, dark)))
+                val wave = Path().apply {
+                    moveTo(0f, h * 0.4f)
+                    cubicTo(w * 0.35f, h * 0.1f, w * 0.65f, h * 0.85f, w, h * 0.45f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(wave, dark.copy(alpha = 0.42f))
+            }
+            MarblePattern.D4 -> {
+                // Carrara: fondo luminoso con vetas finas diagonales ramificadas
+                drawRect(color = light)
+                val v1 = Path().apply {
+                    moveTo(0f, h * 0.85f); lineTo(w * 0.45f, h * 0.50f); lineTo(w * 0.90f, h * 0.10f)
+                    moveTo(w * 0.45f, h * 0.50f); lineTo(w * 0.80f, h * 0.62f)
+                }
+                drawPath(v1, dark.copy(alpha = 0.85f), style = Stroke(width = 2.6f))
+                val v2 = Path().apply {
+                    moveTo(w * 0.10f, h * 0.35f); lineTo(w * 0.55f, h * 0.18f)
+                }
+                drawPath(v2, baseColor, style = Stroke(width = 1.8f))
+            }
+            MarblePattern.D6 -> {
+                // Vórtice: espiral fluida central
+                drawRect(Brush.radialGradient(listOf(dark, baseColor)))
+                val spiral = Path().apply {
+                    moveTo(w * 0.1f, h * 0.5f)
+                    cubicTo(w * 0.25f, 0f, w * 0.9f, h * 0.15f, w * 0.65f, h * 0.65f)
+                    cubicTo(w * 0.45f, h * 0.95f, w * 0.2f, h * 0.65f, w * 0.48f, h * 0.45f)
+                }
+                drawPath(spiral, light.copy(alpha = 0.85f), style = Stroke(width = 3.6f))
+            }
+            MarblePattern.D8 -> {
+                // Magma: polígonos rotos con grietas brillantes
+                drawRect(color = dark)
+                val cracks = Path().apply {
+                    moveTo(0f, h * 0.28f); lineTo(w * 0.42f, h * 0.48f); lineTo(w, h * 0.20f)
+                    moveTo(w * 0.42f, h * 0.48f); lineTo(w * 0.35f, h); moveTo(w * 0.42f, h * 0.48f); lineTo(w * 0.85f, h * 0.90f)
+                }
+                drawPath(cracks, light, style = Stroke(width = 2.5f))
+            }
+            MarblePattern.D10 -> {
+                // Ágata: anillos concéntricos
+                drawRect(color = dark)
+                drawCircle(color = baseColor, radius = w * 0.44f, style = Stroke(width = 4f))
+                drawCircle(color = light, radius = w * 0.28f, style = Stroke(width = 3.2f))
+                drawCircle(color = Color.White.copy(alpha = 0.85f), radius = w * 0.11f)
+            }
+            MarblePattern.D12 -> {
+                // Ónix: contraste ahumado diagonal con nube perlada
+                drawRect(Brush.linearGradient(listOf(Color(0xFF111116), dark, baseColor, light)))
+                drawCircle(
+                    color = light.copy(alpha = 0.65f),
+                    radius = w * 0.28f,
+                    center = Offset(w * 0.72f, h * 0.72f)
+                )
+            }
+            MarblePattern.D20 -> {
+                // Nácar: facetas geométricas / diamantes con brillo distinto
+                drawRect(color = baseColor)
+                val f1 = Path().apply {
+                    moveTo(w * 0.5f, 0f); lineTo(w, h * 0.5f); lineTo(w * 0.5f, h * 0.5f); close()
+                }
+                val f2 = Path().apply {
+                    moveTo(0f, h * 0.5f); lineTo(w * 0.5f, h * 0.5f); lineTo(w * 0.5f, h); close()
+                }
+                val f3 = Path().apply {
+                    moveTo(w * 0.5f, 0f); lineTo(w * 0.5f, h * 0.5f); lineTo(0f, h * 0.5f); close()
+                }
+                drawPath(f1, light.copy(alpha = 0.88f))
+                drawPath(f2, dark.copy(alpha = 0.65f))
+                drawPath(f3, Color.White.copy(alpha = 0.35f))
+            }
+            MarblePattern.D100 -> {
+                // Estelar: fondo profundo con chispas luminosas
+                drawRect(Brush.radialGradient(listOf(baseColor, dark)))
+                listOf(
+                    Offset(w * 0.25f, h * 0.30f) to 2.6f,
+                    Offset(w * 0.72f, h * 0.24f) to 2.2f,
+                    Offset(w * 0.52f, h * 0.55f) to 3.0f,
+                    Offset(w * 0.30f, h * 0.74f) to 2.0f,
+                    Offset(w * 0.78f, h * 0.68f) to 2.5f
+                ).forEach { (pt, r) ->
+                    drawCircle(color = Color.White, radius = r, center = pt)
+                }
+            }
         }
-        drawPath(path = path, color = dark.copy(alpha = 0.35f))
-
-        val vein = Path().apply {
-            moveTo(size.width * 0.1f, size.height * 0.85f)
-            quadraticTo(
-                size.width * (0.45f + (seed % 3) * 0.08f),
-                size.height * 0.35f,
-                size.width * 0.9f,
-                size.height * 0.15f
-            )
-        }
-        drawPath(
-            path = vein,
-            color = light.copy(alpha = 0.55f),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f)
-        )
     }
 }
 
@@ -545,7 +689,6 @@ private fun ColorSelectorSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Botón cuentagotas custom
             val dropperBg = if (isCustomSelected) selectedColor else Color.White.copy(alpha = 0.1f)
             val dropperIconTint = if (isCustomSelected && isLightColor(selectedColor)) {
                 Color.Black

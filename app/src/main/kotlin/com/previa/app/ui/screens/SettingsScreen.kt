@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,12 +68,14 @@ import com.previa.app.data.AppSettingsState
 import com.previa.app.data.AppThemeMode
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.ui.components.CustomColorPickerBottomSheet
+import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.LanguageBottomSheet
 import com.previa.app.ui.components.PreviaGlassCard
 import com.previa.app.ui.theme.PartyThemePreset
 import com.previa.app.ui.theme.PartyThemes
 import com.previa.app.ui.theme.PreviaTheme
-import com.previa.app.ui.theme.findPartyTheme
+import com.previa.app.ui.theme.resolveActivePartyTheme
+import com.previa.app.ui.theme.resolveCustomGradientColors
 
 @Composable
 fun SettingsScreen(
@@ -81,9 +84,11 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     var showColorPicker by remember { mutableStateOf(false) }
+    var showGradientPicker by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
 
-    val preset = findPartyTheme(settings.backgroundThemeId)
+    val preset = resolveActivePartyTheme(settings)
+    val customStops = resolveCustomGradientColors(settings)
     val isDarkActive = settings.themeMode == AppThemeMode.DARK ||
         (settings.themeMode == AppThemeMode.SYSTEM && isSystemInDarkTheme())
     val pureBlack = isDarkActive && settings.pureBlackBackground
@@ -102,6 +107,7 @@ fun SettingsScreen(
     val rootBackground = when {
         pureBlack -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
         !isDarkActive -> Brush.verticalGradient(listOf(Color(0xFFF1F5F9), Color(0xFFE2E8F0)))
+        settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID -> Brush.verticalGradient(customStops)
         else -> Brush.verticalGradient(
             listOf(preset.gradientStart, preset.gradientMid, preset.gradientEnd)
         )
@@ -329,7 +335,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. Fondo (los 7 ambientes)
+                // 3. Fondo (7 ambientes + Personalizado)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsSectionTitle(stringResource(R.string.settings_section_background))
 
@@ -337,21 +343,38 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(12.dp)
                     ) {
+                        val allBgItems = PartyThemes.map { it as PartyThemePreset? } + listOf<PartyThemePreset?>(null)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PartyThemes.chunked(2).forEach { rowItems ->
+                            allBgItems.chunked(2).forEach { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     rowItems.forEach { bg ->
-                                        BackgroundPresetChip(
-                                            preset = bg,
-                                            selected = bg.id == settings.backgroundThemeId,
-                                            onClick = {
-                                                onSettingsChanged(settings.copy(backgroundThemeId = bg.id))
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        if (bg != null) {
+                                            BackgroundPresetChip(
+                                                preset = bg,
+                                                selected = bg.id == settings.backgroundThemeId,
+                                                onClick = {
+                                                    onSettingsChanged(settings.copy(backgroundThemeId = bg.id))
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        } else {
+                                            CustomBackgroundChip(
+                                                stops = customStops,
+                                                selected = settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID,
+                                                onClick = {
+                                                    onSettingsChanged(
+                                                        settings.copy(
+                                                            backgroundThemeId = AppSettingsRepository.CUSTOM_BG_THEME_ID
+                                                        )
+                                                    )
+                                                    showGradientPicker = true
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                     if (rowItems.size == 1) {
                                         Spacer(Modifier.weight(1f))
@@ -423,6 +446,22 @@ fun SettingsScreen(
                 showColorPicker = false
             },
             onDismiss = { showColorPicker = false }
+        )
+    }
+
+    if (showGradientPicker) {
+        CustomGradientPickerBottomSheet(
+            initialGradientColors = settings.customBackgroundColors,
+            onGradientSelected = { chosenStops ->
+                onSettingsChanged(
+                    settings.copy(
+                        backgroundThemeId = AppSettingsRepository.CUSTOM_BG_THEME_ID,
+                        customBackgroundColors = chosenStops
+                    )
+                )
+                showGradientPicker = false
+            },
+            onDismiss = { showGradientPicker = false }
         )
     }
 
@@ -572,6 +611,59 @@ private fun BackgroundPresetChip(
         )
         Text(
             text = preset.name,
+            style = MaterialTheme.typography.labelSmall.copy(
+                letterSpacing = 0.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = PreviaTheme.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun CustomBackgroundChip(
+    stops: List<Color>,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) PreviaTheme.colors.accentSoft
+                else PreviaTheme.colors.buttonSurface
+            )
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) PreviaTheme.colors.accentContent else PreviaTheme.colors.cardBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.linearGradient(stops))
+                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Palette,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = stringResource(R.string.custom_bg_title),
             style = MaterialTheme.typography.labelSmall.copy(
                 letterSpacing = 0.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium

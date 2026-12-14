@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -182,7 +184,7 @@ fun RulesManagementScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Reglas por Cara",
+                                text = "Reglas",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = PreviaTheme.colors.textPrimary
                             )
@@ -217,27 +219,6 @@ fun RulesManagementScreen(
                                     contentDescription = "Compartir reglas",
                                     tint = PreviaTheme.colors.textPrimary,
                                     modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            PreviaGlassChipButton(
-                                onClick = {
-                                    val created = onAddRule()
-                                    expandedRuleId = created.id
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Añadir regla",
-                                    tint = PreviaTheme.colors.accentContent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Añadir",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
                                 )
                             }
                         }
@@ -345,93 +326,116 @@ fun RulesManagementScreen(
                     }
                 }
 
-                if (sortedRules.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PreviaGlassCard(
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(28.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    if (sortedRules.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            PreviaGlassCard(
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(28.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(PreviaTheme.colors.buttonSurface),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = PreviaTheme.colors.textMuted,
-                                        modifier = Modifier.size(26.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(PreviaTheme.colors.buttonSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = PreviaTheme.colors.textMuted,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = "Aún no has creado reglas",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = PreviaTheme.colors.textPrimary
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "Pulsa el botón '+' abajo a la derecha para asignar un reto, color e icono a cualquier cara del 1 al $currentSides.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = PreviaTheme.colors.textMuted,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = "Aún no has creado reglas",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = PreviaTheme.colors.textPrimary
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Pulsa \"Añadir\" arriba para asignar un reto, color e icono a cualquier cara del 1 al $currentSides.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = PreviaTheme.colors.textMuted,
-                                    textAlign = TextAlign.Center
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 86.dp)
+                        ) {
+                            items(sortedRules, key = { it.id }) { rule ->
+                                val isExpanded = expandedRuleId == rule.id
+                                CollapsibleRuleCard(
+                                    rule = rule,
+                                    expanded = isExpanded,
+                                    onExpand = { expandedRuleId = rule.id },
+                                    onConfirm = { updated ->
+                                        onUpdateRule(updated)
+                                        expandedRuleId = null
+                                    },
+                                    onDuplicate = { draft ->
+                                        val copy = onDuplicateRule(draft)
+                                        expandedRuleId = copy.id
+                                    },
+                                    onDelete = {
+                                        if (expandedRuleId == rule.id) expandedRuleId = null
+                                        onDeleteRule(rule.id)
+                                    },
+                                    onOpenFacePicker = { draft ->
+                                        onUpdateRule(draft)
+                                        facePickerRule = draft
+                                    },
+                                    onOpenColorPicker = { draft ->
+                                        onUpdateRule(draft)
+                                        colorPickerRule = draft
+                                    },
+                                    onOpenIconPicker = { draft ->
+                                        onUpdateRule(draft)
+                                        iconPickerRule = draft
+                                    },
+                                    onLiveUpdate = onUpdateRule
                                 )
                             }
                         }
                     }
-                } else {
-                    LazyColumn(
+
+                    FloatingActionButton(
+                        onClick = {
+                            val created = onAddRule()
+                            expandedRuleId = created.id
+                        },
+                        shape = CircleShape,
+                        containerColor = PreviaTheme.colors.accent,
+                        contentColor = PreviaTheme.colors.onAccent,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 4.dp, bottom = 6.dp)
                     ) {
-                        items(sortedRules, key = { it.id }) { rule ->
-                            val isExpanded = expandedRuleId == rule.id
-                            CollapsibleRuleCard(
-                                rule = rule,
-                                expanded = isExpanded,
-                                onExpand = { expandedRuleId = rule.id },
-                                onConfirm = { updated ->
-                                    onUpdateRule(updated)
-                                    expandedRuleId = null
-                                },
-                                onDuplicate = { draft ->
-                                    val copy = onDuplicateRule(draft)
-                                    expandedRuleId = copy.id
-                                },
-                                onDelete = {
-                                    if (expandedRuleId == rule.id) expandedRuleId = null
-                                    onDeleteRule(rule.id)
-                                },
-                                onOpenFacePicker = { draft ->
-                                    onUpdateRule(draft)
-                                    facePickerRule = draft
-                                },
-                                onOpenColorPicker = { draft ->
-                                    onUpdateRule(draft)
-                                    colorPickerRule = draft
-                                },
-                                onOpenIconPicker = { draft ->
-                                    onUpdateRule(draft)
-                                    iconPickerRule = draft
-                                },
-                                onLiveUpdate = onUpdateRule
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Añadir regla",
+                            modifier = Modifier.size(26.dp)
+                        )
                     }
+                }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -457,7 +461,6 @@ fun RulesManagementScreen(
                 }
             }
         }
-    }
 
     facePickerRule?.let { targetRule ->
         val latest = rulesState.rules.firstOrNull { it.id == targetRule.id } ?: targetRule
@@ -556,10 +559,7 @@ private fun shareRuleProfile(
         val link = DiceRulesRepository.encodeShareLink(profile = profile, sides = sides)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(
-                Intent.EXTRA_TEXT,
-                "¡Juega con mi perfil de reglas \"${profile.name}\" en PreviaApp!\n\nCopia este mensaje e impórtalo en Reglas -> Importar, o abre:\n$link"
-            )
+            putExtra(Intent.EXTRA_TEXT, link)
         }
         val chooser = Intent.createChooser(sendIntent, "Compartir reglas de PreviaApp").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

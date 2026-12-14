@@ -39,6 +39,12 @@
     <string name="custom_color_cancel">Cancel</string>
     <string name="custom_color_apply">Apply</string>
 
+    <string name="custom_bg_title">Custom</string>
+    <string name="custom_bg_desc">Gradient (up to 5 colors)</string>
+    <string name="custom_gradient_picker_title">Custom background</string>
+    <string name="custom_gradient_stops_label">Gradients (max 5)</string>
+    <string name="custom_gradient_add_color">Add color to gradient</string>
+
     <string name="bg_sheet_title">Background Style</string>
     <string name="bg_sheet_desc">Customize the party vibe. The change applies across the whole app.</string>
 </resources>

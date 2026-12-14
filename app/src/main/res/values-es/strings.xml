@@ -39,6 +39,12 @@
     <string name="custom_color_cancel">Cancelar</string>
     <string name="custom_color_apply">Aplicar</string>
 
+    <string name="custom_bg_title">Personalizado</string>
+    <string name="custom_bg_desc">Degradado (hasta 5 colores)</string>
+    <string name="custom_gradient_picker_title">Fondo personalizado</string>
+    <string name="custom_gradient_stops_label">Degradado (máx. 5)</string>
+    <string name="custom_gradient_add_color">Agregar color al degradado</string>
+
     <string name="bg_sheet_title">Estilo de Fondo</string>
     <string name="bg_sheet_desc">Personaliza el ambiente de la fiesta. El cambio se aplica en toda la aplicación.</string>
 </resources>

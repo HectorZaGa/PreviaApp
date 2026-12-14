@@ -23,6 +23,7 @@ data class AppSettingsState(
     val accentHex: String = "#D946EF",
     val adaptiveContrast: Boolean = true,
     val backgroundThemeId: String = "neon",
+    val customBackgroundColors: List<String> = listOf("#3B0764", "#1E1B4B"),
     val language: String = "system",
     val recentCustomColors: List<String> = emptyList()
 )
@@ -36,8 +37,12 @@ object AppSettingsRepository {
     private const val KEY_ACCENT_HEX = "accent_hex"
     private const val KEY_ADAPTIVE_CONTRAST = "adaptive_contrast"
     private const val KEY_BG_THEME = "previa_theme"
+    private const val KEY_CUSTOM_BG_COLORS = "custom_bg_colors_json"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_RECENT_COLORS = "recent_custom_colors_json"
+
+    val DEFAULT_CUSTOM_BG_COLORS = listOf("#3B0764", "#1E1B4B")
+    const val CUSTOM_BG_THEME_ID = "custom"
 
     val ACCENT_PRESETS: List<Pair<Color, String>> = listOf(
         Color(0xFFD946EF) to "#D946EF", // Fucsia (default)
@@ -68,6 +73,23 @@ object AppSettingsRepository {
             emptyList()
         }
 
+        val customBgRaw = prefs.getString(KEY_CUSTOM_BG_COLORS, null)
+        val customBg = if (customBgRaw != null) {
+            try {
+                val arr = JSONArray(customBgRaw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val hex = arr.optString(i, "")
+                        if (hex.isNotBlank()) add(hex)
+                    }
+                }.take(5).ifEmpty { DEFAULT_CUSTOM_BG_COLORS }
+            } catch (_: Exception) {
+                DEFAULT_CUSTOM_BG_COLORS
+            }
+        } else {
+            DEFAULT_CUSTOM_BG_COLORS
+        }
+
         return AppSettingsState(
             themeMode = AppThemeMode.fromId(prefs.getString(KEY_THEME_MODE, AppThemeMode.DARK.id)),
             pureBlackBackground = prefs.getBoolean(KEY_PURE_BLACK, false),
@@ -76,6 +98,7 @@ object AppSettingsRepository {
             accentHex = prefs.getString(KEY_ACCENT_HEX, "#D946EF") ?: "#D946EF",
             adaptiveContrast = prefs.getBoolean(KEY_ADAPTIVE_CONTRAST, true),
             backgroundThemeId = prefs.getString(KEY_BG_THEME, "neon") ?: "neon",
+            customBackgroundColors = customBg,
             language = prefs.getString(KEY_LANGUAGE, "system") ?: "system",
             recentCustomColors = recents
         )
@@ -85,6 +108,9 @@ object AppSettingsRepository {
         val arr = JSONArray().apply {
             state.recentCustomColors.take(6).forEach { put(it) }
         }
+        val customBgArr = JSONArray().apply {
+            state.customBackgroundColors.take(5).forEach { put(it) }
+        }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_THEME_MODE, state.themeMode.id)
             .putBoolean(KEY_PURE_BLACK, state.pureBlackBackground)
@@ -93,6 +119,7 @@ object AppSettingsRepository {
             .putString(KEY_ACCENT_HEX, state.accentHex)
             .putBoolean(KEY_ADAPTIVE_CONTRAST, state.adaptiveContrast)
             .putString(KEY_BG_THEME, state.backgroundThemeId)
+            .putString(KEY_CUSTOM_BG_COLORS, customBgArr.toString())
             .putString(KEY_LANGUAGE, state.language)
             .putString(KEY_RECENT_COLORS, arr.toString())
             .apply()
