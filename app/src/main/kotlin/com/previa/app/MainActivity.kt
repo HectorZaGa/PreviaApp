@@ -69,6 +69,7 @@ import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
 import com.previa.app.ui.screens.DiceGameScreen
+import com.previa.app.ui.screens.GuessWhoScreen
 import com.previa.app.ui.screens.HomeMenuScreen
 import com.previa.app.ui.screens.KingsCupScreen
 import com.previa.app.ui.screens.NeverHaveIEverScreen
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var settings by remember { mutableStateOf(initialSettings) }
+            var isGameFullscreen by remember { mutableStateOf(false) }
 
             val baseContext = LocalContext.current
             val targetLocale = remember(settings.language) {
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
             }
 
             SideEffect {
-                val barStyle = if (darkTheme) {
+                val barStyle = if (darkTheme || isGameFullscreen) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(
@@ -130,6 +132,8 @@ class MainActivity : ComponentActivity() {
                 PreviaAppTheme(settings = settings) {
                     PreviaRootApp(
                         settings = settings,
+                        isGameFullscreen = isGameFullscreen,
+                        onGameFullscreenChanged = { isGameFullscreen = it },
                         pendingSharedPayload = incomingDeepLink,
                         onSharedPayloadConsumed = { incomingDeepLink = null },
                         onSettingsChanged = { updated ->
@@ -154,6 +158,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PreviaRootApp(
     settings: AppSettingsState,
+    isGameFullscreen: Boolean,
+    onGameFullscreenChanged: (Boolean) -> Unit,
     pendingSharedPayload: SharedRulesPayload?,
     onSharedPayloadConsumed: () -> Unit,
     onSettingsChanged: (AppSettingsState) -> Unit
@@ -173,10 +179,10 @@ private fun PreviaRootApp(
     var diceAppearance by remember { mutableStateOf(DiceAppearanceRepository.load(context)) }
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
 
-    // Pre-calentar mallas JSON, hojas limpias y grabados 1024px en segundo plano para respuesta instantánea al entrar o cambiar de dado
+    // Pre-calentar en segundo plano solo lo necesario para el dado activo (sin bloquear la primera tirada)
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            runCatching { BabylonDiceLoader.warmUp(context.applicationContext, diceType) }
+        withContext(Dispatchers.Default) {
+            runCatching { BabylonDiceLoader.warmUp(context.applicationContext, diceType, diceAppearance) }
         }
     }
 
@@ -218,20 +224,25 @@ private fun PreviaRootApp(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
+                .then(if (isGameFullscreen) Modifier else Modifier.navigationBarsPadding())
         ) {
             // En pantalla principal: Configuración; dentro de los juegos: solo icono de Fondo
-            PreviaHeader(
-                showSettingsButton = currentScreen == PreviaScreen.Menu,
-                onLogoClick = { currentScreen = PreviaScreen.Menu },
-                onActionClick = {
-                    if (currentScreen == PreviaScreen.Menu) {
-                        showSettingsScreen = true
-                    } else {
-                        showThemeSheet = true
+            if (!isGameFullscreen) {
+                PreviaHeader(
+                    showSettingsButton = currentScreen == PreviaScreen.Menu,
+                    onLogoClick = {
+                        onGameFullscreenChanged(false)
+                        currentScreen = PreviaScreen.Menu
+                    },
+                    onActionClick = {
+                        if (currentScreen == PreviaScreen.Menu) {
+                            showSettingsScreen = true
+                        } else {
+                            showThemeSheet = true
+                        }
                     }
-                }
-            )
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -251,7 +262,25 @@ private fun PreviaRootApp(
                     },
                     label = "screenTransition"
                 ) { screen ->
-                    if (screen == PreviaScreen.Dice) {
+                    if (screen == PreviaScreen.GuessWho) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    horizontal = if (isGameFullscreen) 0.dp else 16.dp,
+                                    vertical = if (isGameFullscreen) 0.dp else 14.dp
+                                )
+                        ) {
+                            GuessWhoScreen(
+                                onFullscreenChanged = onGameFullscreenChanged,
+                                onBack = {
+                                    onGameFullscreenChanged(false)
+                                    currentScreen = PreviaScreen.Menu
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else if (screen == PreviaScreen.Dice) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -341,7 +370,7 @@ private fun PreviaRootApp(
                                 PreviaScreen.KingsCup -> KingsCupScreen(
                                     onBack = { currentScreen = PreviaScreen.Menu }
                                 )
-                                PreviaScreen.Dice -> Unit
+                                PreviaScreen.Dice, PreviaScreen.GuessWho -> Unit
                             }
 
                             Spacer(Modifier.height(22.dp))

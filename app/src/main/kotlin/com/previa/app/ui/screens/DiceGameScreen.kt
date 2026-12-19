@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.audio.DiceSoundPlayer
 import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceAppearanceRepository
 import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
@@ -263,7 +264,9 @@ fun DiceGameScreen(
                         imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp
                         else Icons.AutoMirrored.Rounded.VolumeOff,
                         contentDescription = if (soundEnabled) "Silenciar" else "Activar sonido",
-                        tint = if (soundEnabled) Color(0xFF67E8F9) else PreviaTheme.colors.textMuted,
+                        tint = if (soundEnabled) {
+                            if (PreviaTheme.colors.isDarkTheme) Color(0xFF67E8F9) else Color(0xFF0284C7)
+                        } else PreviaTheme.colors.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -272,7 +275,7 @@ fun DiceGameScreen(
                     Icon(
                         imageVector = Icons.Rounded.Description,
                         contentDescription = "Reglas",
-                        tint = Color(0xFFFCD34D),
+                        tint = if (PreviaTheme.colors.isDarkTheme) Color(0xFFFCD34D) else Color(0xFFD97706),
                         modifier = Modifier.size(18.dp)
                     )
                     if (rulesState.enabled) {
@@ -342,6 +345,11 @@ fun DiceGameScreen(
                     ) {
                         for (i in 0 until effectiveCount) {
                             val direction = if (i % 2 == 0) 1f else -1f
+                            val resolvedAppearance = DiceAppearanceRepository.resolveFor(
+                                state = appearance,
+                                diceType = currentDiceType,
+                                dieIndex = i
+                            )
                             if (currentDiceType.isPercentilePair) {
                                 val displayStr = if (i == 0) {
                                     if (activeValues[0] == 0) "00" else "${activeValues[0] * 10}"
@@ -356,6 +364,7 @@ fun DiceGameScreen(
                                     scale = scale2dAnim.value,
                                     customDisplayText = displayStr,
                                     customLabelText = if (i == 0) "d100 (×10)" else "d100 (×1)",
+                                    appearance = resolvedAppearance,
                                     onClick = ::rollDice
                                 )
                             } else {
@@ -366,6 +375,7 @@ fun DiceGameScreen(
                                     rotationZ = rotation2dAnim.value * direction,
                                     scale = scale2dAnim.value,
                                     usePipsForD6 = currentDiceType.isPips,
+                                    appearance = resolvedAppearance,
                                     onClick = ::rollDice
                                 )
                             }
@@ -386,13 +396,13 @@ fun DiceGameScreen(
                             letterSpacing = 0.sp,
                             fontSize = 12.sp
                         ),
-                        color = Color(0xFF67E8F9),
+                        color = if (PreviaTheme.colors.isDarkTheme) Color(0xFF67E8F9) else Color(0xFF0369A1),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 16.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(PreviaColors.Cyan.copy(alpha = 0.16f))
-                            .border(1.dp, PreviaColors.Cyan.copy(alpha = 0.32f), RoundedCornerShape(50))
+                            .background(PreviaColors.Cyan.copy(alpha = if (PreviaTheme.colors.isDarkTheme) 0.16f else 0.14f))
+                            .border(1.dp, PreviaColors.Cyan.copy(alpha = if (PreviaTheme.colors.isDarkTheme) 0.32f else 0.42f), RoundedCornerShape(50))
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     )
                 }
@@ -411,7 +421,9 @@ fun DiceGameScreen(
                         letterSpacing = 0.sp,
                         fontSize = 12.sp
                     ),
-                    color = if (allSame) Color(0xFFFCD34D) else PreviaTheme.colors.textMuted,
+                    color = if (allSame) {
+                        if (PreviaTheme.colors.isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                    } else PreviaTheme.colors.textMuted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

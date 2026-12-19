@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,16 @@ private val MENU_ITEMS = listOf(
         iconGradient = listOf(PreviaColors.Fuchsia, PreviaColors.Purple),
         icon = Icons.Rounded.Casino,
         isPrimary = true
+    ),
+    GameMenuItem(
+        screen = PreviaScreen.GuessWho,
+        badge = "En la Frente",
+        subtitleTag = null,
+        title = "Adivina Quién",
+        description = "Escribe un personaje secreto, póntelo en la frente y adivina quién eres.",
+        badgeColor = PreviaColors.Indigo,
+        iconGradient = listOf(PreviaColors.Indigo, PreviaColors.Purple),
+        icon = Icons.Rounded.PersonSearch
     ),
     GameMenuItem(
         screen = PreviaScreen.NeverHaveIEver,
@@ -122,11 +133,24 @@ fun HomeMenuScreen(
             shape = RoundedCornerShape(26.dp),
             contentPadding = PaddingValues(22.dp)
         ) {
+            val partyBadgeColor = if (PreviaTheme.colors.isDarkTheme) {
+                Color(0xFF67E8F9)
+            } else {
+                PreviaTheme.colors.accentContent
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .background(
+                        if (PreviaTheme.colors.isDarkTheme) Color.White.copy(alpha = 0.10f)
+                        else PreviaTheme.colors.accentSoft
+                    )
+                    .border(
+                        1.dp,
+                        if (PreviaTheme.colors.isDarkTheme) Color.White.copy(alpha = 0.12f)
+                        else PreviaTheme.colors.accentContent.copy(alpha = 0.25f),
+                        RoundedCornerShape(50)
+                    )
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -134,7 +158,7 @@ fun HomeMenuScreen(
                 Icon(
                     imageVector = Icons.Rounded.Celebration,
                     contentDescription = null,
-                    tint = Color(0xFF67E8F9),
+                    tint = partyBadgeColor,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
@@ -143,7 +167,7 @@ fun HomeMenuScreen(
                         letterSpacing = 0.2.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color(0xFF67E8F9)
+                    color = partyBadgeColor
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -171,15 +195,15 @@ fun HomeMenuScreen(
             Text(
                 text = "JUEGOS DISPONIBLES (${MENU_ITEMS.size})",
                 style = MaterialTheme.typography.labelSmall,
-                color = PreviaColors.TextMuted
+                color = PreviaTheme.colors.onBackgroundMuted
             )
             Text(
                 text = "Toca para empezar",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     letterSpacing = 0.sp
                 ),
-                color = PreviaColors.TextMuted
+                color = PreviaTheme.colors.onBackgroundMuted
             )
         }
 
@@ -252,7 +276,7 @@ fun HomeMenuScreen(
                                     fontWeight = FontWeight.Normal,
                                     letterSpacing = 0.sp
                                 ),
-                                color = PreviaColors.TextMuted,
+                                color = PreviaTheme.colors.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -278,13 +302,13 @@ fun HomeMenuScreen(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f)),
+                            .background(PreviaTheme.colors.buttonSurface),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = PreviaColors.TextSecondary,
+                            tint = PreviaTheme.colors.textSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }

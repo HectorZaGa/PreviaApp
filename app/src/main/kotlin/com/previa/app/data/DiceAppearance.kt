@@ -31,6 +31,18 @@ enum class MarblePattern(val id: String, val label: String) {
     }
 }
 
+enum class DiceFontFamily(val id: String, val label: String) {
+    SANS("sans", "Moderna"),
+    CONDENSED("condensed", "Compacta"),
+    SERIF("serif", "Clásica"),
+    MONO("mono", "Técnica");
+
+    companion object {
+        fun fromId(id: String?): DiceFontFamily =
+            entries.firstOrNull { it.id == id } ?: SANS
+    }
+}
+
 data class DieSlotAppearance(
     val surfaceStyle: DiceSurfaceStyle = DiceSurfaceStyle.MARBLED,
     val marblePattern: MarblePattern = MarblePattern.AUTO,
@@ -45,7 +57,12 @@ data class DiceAppearanceState(
     val marblePattern: MarblePattern = MarblePattern.AUTO,
     val bodyColorHex: String = "#1D4ED8",
     val inkColorHex: String = "#FFFFFF",
-    val perDie: List<DieSlotAppearance> = defaultPerDieSlots()
+    val perDie: List<DieSlotAppearance> = defaultPerDieSlots(),
+    val fontFamily: DiceFontFamily = DiceFontFamily.SANS,
+    val fontWeight: Int = 700,
+    val fontScale: Float = 1.0f,
+    val showFloorDot: Boolean = true,
+    val showFloorBar: Boolean = false
 ) {
     fun asSharedSlot(): DieSlotAppearance = DieSlotAppearance(
         surfaceStyle = surfaceStyle,
@@ -84,7 +101,12 @@ data class ResolvedDieAppearance(
     val marblePattern: MarblePattern,
     val bodyColorArgb: Int,
     val inkColorArgb: Int,
-    val useOriginalDorTextures: Boolean = false
+    val useOriginalDorTextures: Boolean = false,
+    val fontFamily: DiceFontFamily = DiceFontFamily.SANS,
+    val fontWeight: Int = 700,
+    val fontScale: Float = 1.0f,
+    val showFloorDot: Boolean = true,
+    val showFloorBar: Boolean = false
 )
 
 object DiceAppearanceRepository {
@@ -96,6 +118,11 @@ object DiceAppearanceRepository {
     private const val KEY_BODY_COLOR = "dice_app_body_hex"
     private const val KEY_INK_COLOR = "dice_app_ink_hex"
     private const val KEY_PER_DIE_JSON = "dice_app_per_die_json"
+    private const val KEY_FONT_FAMILY = "dice_app_font_family"
+    private const val KEY_FONT_WEIGHT = "dice_app_font_weight"
+    private const val KEY_FONT_SCALE = "dice_app_font_scale"
+    private const val KEY_FLOOR_DOT = "dice_app_floor_dot"
+    private const val KEY_FLOOR_BAR = "dice_app_floor_bar"
 
     val BODY_COLOR_PRESETS = listOf(
         "#F5F1E8", // Marfil
@@ -145,7 +172,12 @@ object DiceAppearanceRepository {
             marblePattern = MarblePattern.fromId(prefs.getString(KEY_MARBLE_PATTERN, MarblePattern.AUTO.id)),
             bodyColorHex = prefs.getString(KEY_BODY_COLOR, "#1D4ED8") ?: "#1D4ED8",
             inkColorHex = prefs.getString(KEY_INK_COLOR, "#FFFFFF") ?: "#FFFFFF",
-            perDie = parsedSlots
+            perDie = parsedSlots,
+            fontFamily = DiceFontFamily.fromId(prefs.getString(KEY_FONT_FAMILY, DiceFontFamily.SANS.id)),
+            fontWeight = prefs.getInt(KEY_FONT_WEIGHT, 700).coerceIn(200, 900),
+            fontScale = prefs.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.65f, 1.35f),
+            showFloorDot = prefs.getBoolean(KEY_FLOOR_DOT, true),
+            showFloorBar = prefs.getBoolean(KEY_FLOOR_BAR, false)
         )
     }
 
@@ -170,12 +202,23 @@ object DiceAppearanceRepository {
             .putString(KEY_BODY_COLOR, state.bodyColorHex)
             .putString(KEY_INK_COLOR, state.inkColorHex)
             .putString(KEY_PER_DIE_JSON, arr.toString())
+            .putString(KEY_FONT_FAMILY, state.fontFamily.id)
+            .putInt(KEY_FONT_WEIGHT, state.fontWeight.coerceIn(200, 900))
+            .putFloat(KEY_FONT_SCALE, state.fontScale.coerceIn(0.65f, 1.35f))
+            .putBoolean(KEY_FLOOR_DOT, state.showFloorDot)
+            .putBoolean(KEY_FLOOR_BAR, state.showFloorBar)
             .apply()
     }
 
     fun resolveFor(state: DiceAppearanceState, diceType: DiceType, dieIndex: Int): ResolvedDieAppearance {
+        val fontFamily = state.fontFamily
+        val fontWeight = state.fontWeight.coerceIn(200, 900)
+        val fontScale = state.fontScale.coerceIn(0.65f, 1.35f)
+        val showFloorDot = state.showFloorDot
+        val showFloorBar = state.showFloorBar
+
         if (state.useDefaultPerDie) {
-            return when (diceType) {
+            val base = when (diceType) {
                 DiceType.D6_PIPS -> ResolvedDieAppearance(
                     surfaceStyle = DiceSurfaceStyle.SOLID,
                     marblePattern = MarblePattern.D6,
@@ -242,6 +285,13 @@ object DiceAppearanceRepository {
                     )
                 }
             }
+            return base.copy(
+                fontFamily = fontFamily,
+                fontWeight = fontWeight,
+                fontScale = fontScale,
+                showFloorDot = showFloorDot,
+                showFloorBar = showFloorBar
+            )
         }
 
         val chosen = if (state.customizePerDie) state.slotAt(dieIndex) else state.asSharedSlot()
@@ -256,7 +306,12 @@ object DiceAppearanceRepository {
             marblePattern = effectivePattern,
             bodyColorArgb = safeParseColor(chosen.bodyColorHex, AndroidColor.parseColor("#1D4ED8")),
             inkColorArgb = safeParseColor(chosen.inkColorHex, AndroidColor.WHITE),
-            useOriginalDorTextures = false
+            useOriginalDorTextures = false,
+            fontFamily = fontFamily,
+            fontWeight = fontWeight,
+            fontScale = fontScale,
+            showFloorDot = showFloorDot,
+            showFloorBar = showFloorBar
         )
     }
 

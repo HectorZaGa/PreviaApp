@@ -421,7 +421,16 @@ fun CustomGradientPickerBottomSheet(
     val previewColors = stops.map { DiceRulesRepository.parseColor(it) }.let {
         if (it.size == 1) listOf(it[0], it[0]) else it
     }
-    val computedAccent = remember(previewColors) { computeAccentFromGradient(previewColors) }
+    val isDarkPreview = PreviaTheme.colors.isDarkTheme
+    val previewSurface = if (isDarkPreview) Color(0xFF18181B) else Color(0xFFF4F4F8)
+    val computedAccent = remember(previewColors, isDarkPreview) {
+        AccentContrastUtils.resolveGradientSafeAccent(
+            gradientColors = previewColors,
+            darkTheme = isDarkPreview,
+            surfaceColor = previewSurface,
+            fallbackAccent = computeAccentFromGradient(previewColors)
+        )
+    }
 
     var satValBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var hueSliderSize by remember { mutableStateOf(IntSize.Zero) }

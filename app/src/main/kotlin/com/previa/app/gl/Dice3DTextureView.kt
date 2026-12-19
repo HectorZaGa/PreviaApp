@@ -159,6 +159,7 @@ private class GLRenderThread(
 
     @Volatile private var running = true
     @Volatile private var viewportDirty = true
+    @Volatile private var wakePending = false
     private val wakeLock = Object()
 
     fun updateViewport(w: Int, h: Int) {
@@ -169,7 +170,10 @@ private class GLRenderThread(
     }
 
     fun requestWake() {
-        synchronized(wakeLock) { wakeLock.notifyAll() }
+        synchronized(wakeLock) {
+            wakePending = true
+            wakeLock.notifyAll()
+        }
     }
 
     fun requestExit() {
@@ -244,12 +248,13 @@ private class GLRenderThread(
 
             if (!isAnimating) {
                 synchronized(wakeLock) {
-                    if (running) {
+                    if (running && !wakePending) {
                         try {
                             wakeLock.wait(250L)
                         } catch (_: InterruptedException) {
                         }
                     }
+                    wakePending = false
                 }
             } else {
                 try {
@@ -277,7 +282,7 @@ private class DiceGLRenderer(private val context: Context) {
     private var shadowBuffer: FloatBuffer? = null
     // Hasta 3 juegos de texturas (slots 0, 1, 2 para personalización por dado o d100):
     private val texIds = IntArray(9)
-    private val uploadedNormalIsPips = arrayOfNulls<Boolean>(3)
+    private val uploadedNormalKeys = arrayOfNulls<String>(3)
     private var normalFlipX = 1.0f
     private var normalFlipY = 1.0f
     private var bumpStrength = 0.90f
@@ -360,25 +365,26 @@ private class DiceGLRenderer(private val context: Context) {
         normalFlipY = 1.0f
         bumpStrength = 0.90f
 
-        val isPips = type == DiceType.D6_PIPS
         val effectiveCount = if (type.isPercentilePair) 2 else diceCount.coerceIn(1, 3)
         val slots = when {
             appearance.useDefaultPerDie -> if (type.isPercentilePair) 2 else 1
             appearance.customizePerDie -> effectiveCount
-            else -> 1
+            else -> if (type.isPercentilePair) 2 else 1
         }
         for (slot in 0 until slots) {
             val resolved = DiceAppearanceRepository.resolveFor(appearance, type, slot)
             isMarbledFlags[slot] = if (resolved.useOriginalDorTextures ||
                 resolved.surfaceStyle == com.previa.app.data.DiceSurfaceStyle.MARBLED
             ) 1.0f else 0.0f
-            val (diffuse, normal, specular) = BabylonDiceLoader.loadTexturePack(context, type, resolved)
+            val (diffuse, normal, specular) = BabylonDiceLoader.loadTexturePack(context, type, resolved, slot)
             val baseIdx = slot * 3
             uploadBitmapTexture(texIds[baseIdx], diffuse)
             diffuse.recycle()
-            if (uploadedNormalIsPips[slot] != isPips) {
+            val scalePct = (resolved.fontScale * 100f).toInt()
+            val normalKey = "${type.name}_${slot}_${resolved.fontFamily.id}_${resolved.fontWeight}_${scalePct}_${resolved.showFloorDot}_${resolved.showFloorBar}"
+            if (uploadedNormalKeys[slot] != normalKey) {
                 uploadBitmapTexture(texIds[baseIdx + 1], normal)
-                uploadedNormalIsPips[slot] = isPips
+                uploadedNormalKeys[slot] = normalKey
             }
             uploadBitmapTexture(texIds[baseIdx + 2], specular)
             specular.recycle()
@@ -503,6 +509,7 @@ private class DiceGLRenderer(private val context: Context) {
             val texSlot = when {
                 appearance.useDefaultPerDie -> if (diceType.isPercentilePair) i.coerceIn(0, 1) else 0
                 appearance.customizePerDie -> i.coerceIn(0, 2)
+                diceType.isPercentilePair -> i.coerceIn(0, 1)
                 else -> 0
             }
 

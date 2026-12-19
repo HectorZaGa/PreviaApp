@@ -253,6 +253,8 @@ data class PreviaCustomColors(
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color,
+    val onBackgroundText: Color,
+    val onBackgroundMuted: Color,
     val sheetBackground: Color
 )
 
@@ -272,6 +274,8 @@ private val LocalPreviaColors = staticCompositionLocalOf {
         textPrimary = PreviaColors.TextPrimary,
         textSecondary = PreviaColors.TextSecondary,
         textMuted = PreviaColors.TextMuted,
+        onBackgroundText = PreviaColors.TextPrimary,
+        onBackgroundMuted = PreviaColors.TextSecondary,
         sheetBackground = Color(0xFF141418)
     )
 }
@@ -363,6 +367,15 @@ fun PreviaAppTheme(
 
     val activeAccent = if (dynamicScheme != null) {
         dynamicScheme.primary
+    } else if (settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID && settings.accentFromBackground) {
+        // En degradados personalizados, elegimos un acento que contraste bien con TODOS los colores del degradado
+        val stops = resolveCustomGradientColors(settings)
+        AccentContrastUtils.resolveGradientSafeAccent(
+            gradientColors = stops,
+            darkTheme = darkTheme,
+            surfaceColor = contrastReferenceSurface,
+            fallbackAccent = rawAccent
+        )
     } else if (settings.adaptiveContrast) {
         AccentContrastUtils.resolveAccessibleAccent(
             rawAccent = rawAccent,
@@ -374,11 +387,37 @@ fun PreviaAppTheme(
     }
 
     val onAccent = AccentContrastUtils.pickContrastingOnColor(activeAccent)
-    val accentContent = AccentContrastUtils.resolveReadableAccentContent(
-        accent = activeAccent,
-        darkTheme = darkTheme,
-        surfaceColor = contrastReferenceSurface
-    )
+    val accentContent = if (settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID && settings.accentFromBackground) {
+        val stops = resolveCustomGradientColors(settings)
+        AccentContrastUtils.resolveGradientSafeAccent(
+            gradientColors = stops,
+            darkTheme = darkTheme,
+            surfaceColor = contrastReferenceSurface,
+            fallbackAccent = activeAccent,
+            minContrast = 3.2f
+        )
+    } else {
+        AccentContrastUtils.resolveReadableAccentContent(
+            accent = activeAccent,
+            darkTheme = darkTheme,
+            surfaceColor = contrastReferenceSurface
+        )
+    }
+
+    val activeBgStops = when {
+        pureBlack -> List(5) { Color.Black }
+        !darkTheme -> List(5) { Color(0xFFF1F5F9) }
+        settings.backgroundThemeId == AppSettingsRepository.CUSTOM_BG_THEME_ID ->
+            expandGradientToStops(resolveCustomGradientColors(settings), 5)
+        else -> expandGradientToStops(listOf(preset.gradientStart, preset.gradientMid, preset.gradientEnd), 5)
+    }
+    // Evaluar luminosidad en la zona superior-media del fondo (donde van encabezados fuera de tarjetas)
+    val upperMidLum = (
+        AccentContrastUtils.relativeLuminance(activeBgStops[1]) +
+            AccentContrastUtils.relativeLuminance(activeBgStops[2])
+        ) * 0.5f
+    val onBgText = if (upperMidLum > 0.34f) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val onBgMuted = if (upperMidLum > 0.34f) Color(0xFF1E293B) else Color(0xFFE2E8F0)
 
     val customColors = if (darkTheme) {
         PreviaCustomColors(
@@ -396,6 +435,8 @@ fun PreviaAppTheme(
             textPrimary = PreviaColors.TextPrimary,
             textSecondary = PreviaColors.TextSecondary,
             textMuted = PreviaColors.TextMuted,
+            onBackgroundText = onBgText,
+            onBackgroundMuted = onBgMuted,
             sheetBackground = if (pureBlack) Color(0xFF0B0B0D) else Color(0xFF141418)
         )
     } else {
@@ -414,6 +455,8 @@ fun PreviaAppTheme(
             textPrimary = Color(0xFF0F172A),
             textSecondary = Color(0xFF334155),
             textMuted = Color(0xFF64748B),
+            onBackgroundText = onBgText,
+            onBackgroundMuted = onBgMuted,
             sheetBackground = Color(0xFFF8FAFC)
         )
     }

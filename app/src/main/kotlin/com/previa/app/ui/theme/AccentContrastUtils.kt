@@ -61,6 +61,105 @@ object AccentContrastUtils {
         return solveLightnessForContrast(h, adjustedS, origL, darkTheme, surfaceColor, 3.65f)
     }
 
+    /**
+     * Elige un color de acento cromático (nunca blanco/negro plano) que mantenga
+     * la mejor legibilidad y contraste posible contra TODAS las paradas interpoladas
+     * del degradado y contra la superficie de las tarjetas.
+     */
+    fun resolveGradientSafeAccent(
+        gradientColors: List<Color>,
+        darkTheme: Boolean,
+        surfaceColor: Color,
+        fallbackAccent: Color,
+        minContrast: Float = 2.6f
+    ): Color {
+        val sampledStops = if (gradientColors.size >= 2) {
+            expandGradientToStops(gradientColors, 5)
+        } else {
+            gradientColors
+        }
+
+        // Extraer matices saturados del degradado para favorecer buena separación cromática
+        val gradientHues = sampledStops.mapNotNull { stop ->
+            val (h, s, _) = rgbToHsl(stop.red, stop.green, stop.blue)
+            if (s >= 0.18f) h else null
+        }
+
+        val candidates = buildList {
+            // 12 matices alrededor del círculo cromático en 3 niveles de luminosidad (profundo, medio, luminoso)
+            val lightnessTiers = listOf(0.32f, 0.44f, 0.56f)
+            for (step in 0 until 12) {
+                val hue = step * 30f
+                for (l in lightnessTiers) {
+                    val sat = if (l <= 0.36f) 0.86f else 0.82f
+                    add(hslToColor(hue, sat, l))
+                }
+            }
+            // Complementarios y análogos contrastantes de los matices dominantes del degradado
+            gradientHues.forEach { gh ->
+                for (offset in listOf(180f, 150f, 210f, 120f, 240f)) {
+                    val compHue = (gh + offset) % 360f
+                    add(hslToColor(compHue, 0.88f, 0.34f))
+                    add(hslToColor(compHue, 0.85f, 0.45f))
+                    add(hslToColor(compHue, 0.82f, 0.56f))
+                }
+            }
+            // También probar el fallback ajustado si es cromático
+            val (_, fbS, _) = rgbToHsl(fallbackAccent.red, fallbackAccent.green, fallbackAccent.blue)
+            if (fbS >= 0.25f) {
+                add(fallbackAccent)
+            }
+        }
+
+        fun hueDistanceDeg(h1: Float, h2: Float): Float {
+            val d = abs(h1 - h2)
+            return min(d, 360f - d)
+        }
+
+        var bestColor = Color(0xFF0D9488)
+        var bestScore = Float.NEGATIVE_INFINITY
+
+        for (cand in candidates) {
+            val surfContrast = contrastRatio(cand, surfaceColor)
+            val gradMinContrast = if (sampledStops.isEmpty()) {
+                surfContrast
+            } else {
+                sampledStops.minOf { stop -> contrastRatio(cand, stop) }
+            }
+            val gradAvgContrast = if (sampledStops.isEmpty()) {
+                surfContrast
+            } else {
+                sampledStops.map { stop -> min(contrastRatio(cand, stop), 6.0f) }.average().toFloat()
+            }
+
+            // Capar contrastes individuales a 5.5f para que un contraste enorme en una superficie
+            // (ej. blanco sobre oscuro = 18:1) nunca oculte un contraste pésimo (1.0:1) en el degradado.
+            val cappedSurf = min(surfContrast, 5.5f)
+            val cappedGradMin = min(gradMinContrast, 5.5f)
+            val worst = min(cappedGradMin, cappedSurf)
+
+            val (candH, _, _) = rgbToHsl(cand.red, cand.green, cand.blue)
+            val minHueDist = if (gradientHues.isEmpty()) {
+                90f
+            } else {
+                gradientHues.minOf { gh -> hueDistanceDeg(candH, gh) }
+            }
+            val hueBonus = (minHueDist / 180f) * 1.4f
+
+            // Penalización extra si el contraste con la tarjeta o con el degradado es demasiado bajo
+            val penalty = (if (surfContrast < minContrast) -2.5f else 0f) +
+                (if (gradMinContrast < 1.8f) -2.0f else 0f)
+
+            val score = worst * 4.0f + cappedGradMin * 2.2f + gradAvgContrast * 0.6f + cappedSurf * 0.6f + hueBonus + penalty
+            if (score > bestScore) {
+                bestScore = score
+                bestColor = cand
+            }
+        }
+
+        return bestColor
+    }
+
     fun toHexRgb(color: Color): String {
         val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)
         val g = (color.green * 255f + 0.5f).toInt().coerceIn(0, 255)

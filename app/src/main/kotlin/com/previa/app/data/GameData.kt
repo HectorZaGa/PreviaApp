@@ -39,6 +39,7 @@ enum class DiceType(
 enum class PreviaScreen {
     Menu,
     Dice,
+    GuessWho,
     NeverHaveIEver,
     TruthOrDare,
     SpinBottle,

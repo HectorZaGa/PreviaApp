@@ -34,9 +34,12 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,22 +58,34 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.data.DiceAppearanceRepository
 import com.previa.app.data.DiceAppearanceState
+import com.previa.app.data.DiceFontFamily
 import com.previa.app.data.DiceSurfaceStyle
 import com.previa.app.data.DiceType
 import com.previa.app.data.DieSlotAppearance
 import com.previa.app.data.MarblePattern
 import com.previa.app.ui.theme.PreviaTheme
+import kotlin.math.roundToInt
 
 private enum class ActiveColorTarget {
     BODY,
     INK
+}
+
+private fun weightLabelFor(weight: Int): String = when {
+    weight <= 300 -> "Delgado"
+    weight <= 500 -> "Regular"
+    weight <= 700 -> "Bold"
+    weight <= 800 -> "Extra Bold"
+    else -> "Black"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +100,16 @@ fun DiceAppearanceBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val accent = PreviaTheme.colors.accent
+    val themeColors = PreviaTheme.colors
+    val accent = themeColors.accent
+    val onAccent = themeColors.onAccent
+    val accentContent = themeColors.accentContent
+    val textPrimary = themeColors.textPrimary
+    val textSecondary = themeColors.textSecondary
+    val textMuted = themeColors.textMuted
+    val panelSurface = themeColors.buttonSurface
+    val panelBorder = themeColors.cardBorder
+
     var activeColorTarget by remember { mutableStateOf<ActiveColorTarget?>(null) }
 
     // -1 = Todos juntos; 0..2 = Dado individual (o Decenas/Unidades para d100)
@@ -129,8 +153,9 @@ fun DiceAppearanceBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF13131C),
-        contentColor = Color.White,
+        containerColor = themeColors.sheetBackground,
+        contentColor = textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -138,7 +163,7 @@ fun DiceAppearanceBottomSheet(
                     .width(40.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f))
+                    .background(textMuted.copy(alpha = 0.35f))
             )
         }
     ) {
@@ -157,7 +182,7 @@ fun DiceAppearanceBottomSheet(
                 Icon(
                     imageVector = Icons.Rounded.Casino,
                     contentDescription = null,
-                    tint = accent,
+                    tint = accentContent,
                     modifier = Modifier.size(22.dp)
                 )
                 Column {
@@ -165,13 +190,13 @@ fun DiceAppearanceBottomSheet(
                         text = "Apariencia del Dado",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = textPrimary
                         )
                     )
                     Text(
-                        text = "Acabado, marmoleado y colores de tinta",
+                        text = "Acabado, marmoleado, tipografía y colores",
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = Color.White.copy(alpha = 0.6f)
+                            color = textMuted
                         )
                     )
                 }
@@ -182,8 +207,8 @@ fun DiceAppearanceBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                    .background(panelSurface)
+                    .border(1.dp, panelBorder, RoundedCornerShape(16.dp))
                     .clickable {
                         onAppearanceChanged(
                             appearance.copy(useDefaultPerDie = !appearance.useDefaultPerDie)
@@ -202,13 +227,13 @@ fun DiceAppearanceBottomSheet(
                         text = "Apariencia clásica por dado",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = textPrimary
                         )
                     )
                     Text(
                         text = "d6 marfil sólido, d4 morado, d6 rojo, d8 oscuro, d10 verde, d12 blanco, d20 azul y d100 dúo",
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = Color.White.copy(alpha = 0.58f),
+                            color = textMuted,
                             fontSize = 11.5.sp,
                             lineHeight = 15.sp
                         )
@@ -220,10 +245,14 @@ fun DiceAppearanceBottomSheet(
                         onAppearanceChanged(appearance.copy(useDefaultPerDie = enabled))
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
+                        checkedThumbColor = onAccent,
                         checkedTrackColor = accent,
-                        uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
-                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = if (themeColors.isDarkTheme) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            Color(0xFF94A3B8)
+                        }
                     )
                 )
             }
@@ -234,7 +263,7 @@ fun DiceAppearanceBottomSheet(
                     Text(
                         text = "DADO A PERSONALIZAR",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White.copy(alpha = 0.58f),
+                            color = textSecondary,
                             letterSpacing = 0.8.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -243,8 +272,8 @@ fun DiceAppearanceBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .background(panelSurface)
+                            .border(1.dp, panelBorder, RoundedCornerShape(14.dp))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -295,7 +324,7 @@ fun DiceAppearanceBottomSheet(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontSize = 12.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.68f)
+                                        color = if (isSelected) onAccent else textSecondary
                                     ),
                                     maxLines = 1
                                 )
@@ -305,7 +334,7 @@ fun DiceAppearanceBottomSheet(
                 }
             }
 
-            // Controles personalizados
+            // Controles de superficie y color
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,7 +345,7 @@ fun DiceAppearanceBottomSheet(
                     Text(
                         text = "ACABADO DE SUPERFICIE",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White.copy(alpha = 0.58f),
+                            color = textSecondary,
                             letterSpacing = 0.8.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -325,8 +354,8 @@ fun DiceAppearanceBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .background(panelSurface)
+                            .border(1.dp, panelBorder, RoundedCornerShape(14.dp))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -334,6 +363,8 @@ fun DiceAppearanceBottomSheet(
                             label = "Sólido",
                             selected = editingSlot.surfaceStyle == DiceSurfaceStyle.SOLID,
                             accent = accent,
+                            onAccent = onAccent,
+                            unselectedColor = textSecondary,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 applySlotEdit { it.copy(surfaceStyle = DiceSurfaceStyle.SOLID) }
@@ -343,6 +374,8 @@ fun DiceAppearanceBottomSheet(
                             label = "Marmoleado",
                             selected = editingSlot.surfaceStyle == DiceSurfaceStyle.MARBLED,
                             accent = accent,
+                            onAccent = onAccent,
+                            unselectedColor = textSecondary,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 applySlotEdit { it.copy(surfaceStyle = DiceSurfaceStyle.MARBLED) }
@@ -360,7 +393,7 @@ fun DiceAppearanceBottomSheet(
                         Text(
                             text = "TEXTURA DE MARMOLEADO",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color.White.copy(alpha = 0.58f),
+                                color = textSecondary,
                                 letterSpacing = 0.8.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -377,6 +410,10 @@ fun DiceAppearanceBottomSheet(
                                     tintColor = bodyColor,
                                     selected = editingSlot.marblePattern == pattern,
                                     accent = accent,
+                                    textPrimary = textPrimary,
+                                    textSecondary = textSecondary,
+                                    panelSurface = panelSurface,
+                                    panelBorder = panelBorder,
                                     onClick = {
                                         applySlotEdit {
                                             it.copy(
@@ -396,6 +433,10 @@ fun DiceAppearanceBottomSheet(
                     selectedHex = editingSlot.bodyColorHex,
                     presets = DiceAppearanceRepository.BODY_COLOR_PRESETS,
                     accent = accent,
+                    textSecondary = textSecondary,
+                    panelSurface = panelSurface,
+                    panelBorder = panelBorder,
+                    selectedBorderColor = if (themeColors.isDarkTheme) Color.White else Color(0xFF0F172A),
                     onPresetSelected = { hex ->
                         applySlotEdit { it.copy(bodyColorHex = hex) }
                     },
@@ -409,6 +450,10 @@ fun DiceAppearanceBottomSheet(
                     selectedHex = editingSlot.inkColorHex,
                     presets = DiceAppearanceRepository.INK_COLOR_PRESETS,
                     accent = accent,
+                    textSecondary = textSecondary,
+                    panelSurface = panelSurface,
+                    panelBorder = panelBorder,
+                    selectedBorderColor = if (themeColors.isDarkTheme) Color.White else Color(0xFF0F172A),
                     onPresetSelected = { hex ->
                         applySlotEdit { it.copy(inkColorHex = hex) }
                     },
@@ -416,6 +461,293 @@ fun DiceAppearanceBottomSheet(
                         activeColorTarget = ActiveColorTarget.INK
                     }
                 )
+            }
+
+            HorizontalDivider(color = panelBorder)
+
+            // Tipografía, grosor e indicadores de suelo (6 y 9)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "TIPOGRAFÍA DE NÚMEROS",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = textSecondary,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(panelSurface)
+                            .border(1.dp, panelBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FloorNumberPreview(
+                            digit = "6",
+                            fontFamily = appearance.fontFamily,
+                            fontWeight = appearance.fontWeight,
+                            fontScale = appearance.fontScale,
+                            showDot = appearance.showFloorDot,
+                            showBar = appearance.showFloorBar,
+                            color = textPrimary
+                        )
+                        FloorNumberPreview(
+                            digit = "9",
+                            fontFamily = appearance.fontFamily,
+                            fontWeight = appearance.fontWeight,
+                            fontScale = appearance.fontScale,
+                            showDot = appearance.showFloorDot,
+                            showBar = appearance.showFloorBar,
+                            color = textPrimary
+                        )
+                    }
+                }
+
+                // Selector de tipo de letra
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DiceFontFamily.entries.forEach { family ->
+                        val selected = appearance.fontFamily == family
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) accent else panelSurface)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else panelBorder,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    onAppearanceChanged(appearance.copy(fontFamily = family))
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            val chipStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = family.toComposeFontFamily(),
+                                fontWeight = FontWeight(appearance.fontWeight.coerceIn(200, 900)),
+                                fontSize = 17.sp
+                            )
+                            val chipStroke = when {
+                                appearance.fontWeight >= 900 -> 2.8f
+                                appearance.fontWeight >= 800 -> 1.4f
+                                else -> 0f
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.graphicsLayer {
+                                    if (family == DiceFontFamily.CONDENSED) scaleX = 0.82f
+                                }
+                            ) {
+                                if (chipStroke > 0f) {
+                                    Text(
+                                        text = "Aa",
+                                        style = chipStyle.copy(
+                                            drawStyle = Stroke(width = chipStroke, join = StrokeJoin.Round)
+                                        ),
+                                        color = if (selected) onAccent else textPrimary
+                                    )
+                                }
+                                Text(
+                                    text = "Aa",
+                                    style = chipStyle,
+                                    color = if (selected) onAccent else textPrimary
+                                )
+                            }
+                            Text(
+                                text = family.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) onAccent else textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Slider de grosor (Delgado -> Regular -> Bold -> Extra Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "GROSOR DEL NÚMERO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = textSecondary,
+                                letterSpacing = 0.8.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        Text(
+                            text = "${weightLabelFor(appearance.fontWeight)} (${appearance.fontWeight})",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.sp,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = accentContent
+                        )
+                    }
+                    Slider(
+                        value = appearance.fontWeight.coerceIn(200, 900).toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 100f).roundToInt() * 100).coerceIn(200, 900)
+                            if (snapped != appearance.fontWeight) {
+                                onAppearanceChanged(appearance.copy(fontWeight = snapped))
+                            }
+                        },
+                        valueRange = 200f..900f,
+                        steps = 6,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = panelBorder,
+                            activeTickColor = onAccent.copy(alpha = 0.65f),
+                            inactiveTickColor = textMuted.copy(alpha = 0.45f)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        listOf("Delgado", "Regular", "Bold", "Extra", "Black").forEach { lbl ->
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = textMuted
+                            )
+                        }
+                    }
+                }
+
+                // Slider de tamaño del número (65% -> 135%)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val scalePct = (appearance.fontScale.coerceIn(0.65f, 1.35f) * 100f).roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "TAMAÑO DEL NÚMERO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = textSecondary,
+                                letterSpacing = 0.8.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        Text(
+                            text = "$scalePct%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.sp,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = accentContent
+                        )
+                    }
+                    Slider(
+                        value = appearance.fontScale.coerceIn(0.65f, 1.35f),
+                        onValueChange = { raw ->
+                            val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.65f, 1.35f)
+                            if (kotlin.math.abs(snapped - appearance.fontScale) >= 0.005f) {
+                                onAppearanceChanged(appearance.copy(fontScale = snapped))
+                            }
+                        },
+                        valueRange = 0.65f..1.35f,
+                        steps = 13,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = panelBorder,
+                            activeTickColor = onAccent.copy(alpha = 0.65f),
+                            inactiveTickColor = textMuted.copy(alpha = 0.45f)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        listOf("Pequeño", "Normal", "Grande").forEach { lbl ->
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = textMuted
+                            )
+                        }
+                    }
+                }
+
+                // Indicadores de suelo (6 y 9): Punto y/o Raya
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "INDICADOR DE SUELO (6 Y 9)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = textSecondary,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FloorIndicatorToggleChip(
+                            title = "Punto",
+                            sample = "6.",
+                            checked = appearance.showFloorDot,
+                            accent = accent,
+                            onAccent = onAccent,
+                            textPrimary = textPrimary,
+                            textMuted = textMuted,
+                            panelSurface = panelSurface,
+                            panelBorder = panelBorder,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onAppearanceChanged(appearance.copy(showFloorDot = !appearance.showFloorDot))
+                            }
+                        )
+                        FloorIndicatorToggleChip(
+                            title = "Raya",
+                            sample = "6̲",
+                            checked = appearance.showFloorBar,
+                            accent = accent,
+                            onAccent = onAccent,
+                            textPrimary = textPrimary,
+                            textMuted = textMuted,
+                            panelSurface = panelSurface,
+                            panelBorder = panelBorder,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onAppearanceChanged(appearance.copy(showFloorBar = !appearance.showFloorBar))
+                            }
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(2.dp))
@@ -428,7 +760,7 @@ fun DiceAppearanceBottomSheet(
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = Color.White
+                    contentColor = onAccent
                 )
             ) {
                 Icon(
@@ -471,10 +803,154 @@ fun DiceAppearanceBottomSheet(
 }
 
 @Composable
+private fun FloorNumberPreview(
+    digit: String,
+    fontFamily: DiceFontFamily,
+    fontWeight: Int,
+    fontScale: Float,
+    showDot: Boolean,
+    showBar: Boolean,
+    color: Color
+) {
+    val clampedScale = fontScale.coerceIn(0.65f, 1.35f)
+    val previewSize = (18f * clampedScale).coerceIn(13f, 24f).sp
+    val strokePx = when {
+        fontWeight >= 900 -> 2.8f * clampedScale
+        fontWeight >= 800 -> 1.4f * clampedScale
+        else -> 0f
+    }
+    val style = MaterialTheme.typography.titleMedium.copy(
+        fontFamily = fontFamily.toComposeFontFamily(),
+        fontWeight = FontWeight(fontWeight.coerceIn(200, 900)),
+        fontSize = previewSize,
+        lineHeight = previewSize
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier.graphicsLayer {
+                if (fontFamily == DiceFontFamily.CONDENSED) scaleX = 0.82f
+            }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (strokePx > 0f) {
+                    Text(
+                        text = digit,
+                        style = style.copy(
+                            drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round)
+                        ),
+                        color = color
+                    )
+                }
+                Text(
+                    text = digit,
+                    style = style,
+                    color = color
+                )
+            }
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 1.dp, bottom = 2.dp)
+                        .size((3f * clampedScale).coerceIn(2.5f, 4.5f).dp)
+                        .background(color, CircleShape)
+                )
+            }
+        }
+        if (showBar) {
+            Box(
+                modifier = Modifier
+                    .width((12f * clampedScale).coerceIn(9f, 17f).dp)
+                    .height(2.dp)
+                    .background(color, RoundedCornerShape(50))
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloorIndicatorToggleChip(
+    title: String,
+    sample: String,
+    checked: Boolean,
+    accent: Color,
+    onAccent: Color,
+    textPrimary: Color,
+    textMuted: Color,
+    panelSurface: Color,
+    panelBorder: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (checked) accent.copy(alpha = 0.16f) else panelSurface)
+            .border(
+                width = if (checked) 1.5.dp else 1.dp,
+                color = if (checked) accent else panelBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (checked) accent else panelBorder.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = sample,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = if (checked) onAccent else textPrimary
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (checked) textPrimary else textMuted
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(if (checked) accent else Color.Transparent)
+                .border(1.5.dp, if (checked) accent else textMuted.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = onAccent,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SurfaceStyleTab(
     label: String,
     selected: Boolean,
     accent: Color,
+    onAccent: Color,
+    unselectedColor: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -490,7 +966,7 @@ private fun SurfaceStyleTab(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.68f)
+                color = if (selected) onAccent else unselectedColor
             )
         )
     }
@@ -502,6 +978,10 @@ private fun MarblePatternChip(
     tintColor: Color,
     selected: Boolean,
     accent: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    panelSurface: Color,
+    panelBorder: Color,
     onClick: () -> Unit
 ) {
     Column(
@@ -510,11 +990,11 @@ private fun MarblePatternChip(
             .clip(RoundedCornerShape(14.dp))
             .background(
                 if (selected) accent.copy(alpha = 0.16f)
-                else Color.White.copy(alpha = 0.04f)
+                else panelSurface
             )
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) accent else Color.White.copy(alpha = 0.10f),
+                color = if (selected) accent else panelBorder,
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
@@ -526,7 +1006,7 @@ private fun MarblePatternChip(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                .border(1.dp, panelBorder, CircleShape)
         ) {
             MarblePreviewSwatch(pattern = pattern, baseColor = tintColor)
         }
@@ -535,7 +1015,7 @@ private fun MarblePatternChip(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
+                color = if (selected) textPrimary else textSecondary
             ),
             maxLines = 1
         )
@@ -581,7 +1061,6 @@ private fun MarblePreviewSwatch(
                 drawPath(wave, dark.copy(alpha = 0.42f))
             }
             MarblePattern.D4 -> {
-                // Carrara: fondo luminoso con vetas finas diagonales ramificadas
                 drawRect(color = light)
                 val v1 = Path().apply {
                     moveTo(0f, h * 0.85f); lineTo(w * 0.45f, h * 0.50f); lineTo(w * 0.90f, h * 0.10f)
@@ -594,7 +1073,6 @@ private fun MarblePreviewSwatch(
                 drawPath(v2, baseColor, style = Stroke(width = 1.8f))
             }
             MarblePattern.D6 -> {
-                // Vórtice: espiral fluida central
                 drawRect(Brush.radialGradient(listOf(dark, baseColor)))
                 val spiral = Path().apply {
                     moveTo(w * 0.1f, h * 0.5f)
@@ -604,7 +1082,6 @@ private fun MarblePreviewSwatch(
                 drawPath(spiral, light.copy(alpha = 0.85f), style = Stroke(width = 3.6f))
             }
             MarblePattern.D8 -> {
-                // Magma: polígonos rotos con grietas brillantes
                 drawRect(color = dark)
                 val cracks = Path().apply {
                     moveTo(0f, h * 0.28f); lineTo(w * 0.42f, h * 0.48f); lineTo(w, h * 0.20f)
@@ -613,14 +1090,12 @@ private fun MarblePreviewSwatch(
                 drawPath(cracks, light, style = Stroke(width = 2.5f))
             }
             MarblePattern.D10 -> {
-                // Ágata: anillos concéntricos
                 drawRect(color = dark)
                 drawCircle(color = baseColor, radius = w * 0.44f, style = Stroke(width = 4f))
                 drawCircle(color = light, radius = w * 0.28f, style = Stroke(width = 3.2f))
                 drawCircle(color = Color.White.copy(alpha = 0.85f), radius = w * 0.11f)
             }
             MarblePattern.D12 -> {
-                // Ónix: contraste ahumado diagonal con nube perlada
                 drawRect(Brush.linearGradient(listOf(Color(0xFF111116), dark, baseColor, light)))
                 drawCircle(
                     color = light.copy(alpha = 0.65f),
@@ -629,7 +1104,6 @@ private fun MarblePreviewSwatch(
                 )
             }
             MarblePattern.D20 -> {
-                // Nácar: facetas geométricas / diamantes con brillo distinto
                 drawRect(color = baseColor)
                 val f1 = Path().apply {
                     moveTo(w * 0.5f, 0f); lineTo(w, h * 0.5f); lineTo(w * 0.5f, h * 0.5f); close()
@@ -645,7 +1119,6 @@ private fun MarblePreviewSwatch(
                 drawPath(f3, Color.White.copy(alpha = 0.35f))
             }
             MarblePattern.D100 -> {
-                // Estelar: fondo profundo con chispas luminosas
                 drawRect(Brush.radialGradient(listOf(baseColor, dark)))
                 listOf(
                     Offset(w * 0.25f, h * 0.30f) to 2.6f,
@@ -667,6 +1140,10 @@ private fun ColorSelectorSection(
     selectedHex: String,
     presets: List<String>,
     accent: Color,
+    textSecondary: Color,
+    panelSurface: Color,
+    panelBorder: Color,
+    selectedBorderColor: Color,
     onPresetSelected: (String) -> Unit,
     onOpenCustomPicker: () -> Unit
 ) {
@@ -677,7 +1154,7 @@ private fun ColorSelectorSection(
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall.copy(
-                color = Color.White.copy(alpha = 0.58f),
+                color = textSecondary,
                 letterSpacing = 0.8.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -689,11 +1166,11 @@ private fun ColorSelectorSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val dropperBg = if (isCustomSelected) selectedColor else Color.White.copy(alpha = 0.1f)
-            val dropperIconTint = if (isCustomSelected && isLightColor(selectedColor)) {
-                Color.Black
+            val dropperBg = if (isCustomSelected) selectedColor else panelSurface
+            val dropperIconTint = if (isCustomSelected) {
+                if (isLightColor(selectedColor)) Color.Black else Color.White
             } else {
-                Color.White
+                PreviaTheme.colors.textPrimary
             }
             Box(
                 modifier = Modifier
@@ -702,7 +1179,7 @@ private fun ColorSelectorSection(
                     .background(dropperBg)
                     .border(
                         width = if (isCustomSelected) 2.dp else 1.dp,
-                        color = if (isCustomSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                        color = if (isCustomSelected) selectedBorderColor else panelBorder,
                         shape = CircleShape
                     )
                     .clickable(onClick = onOpenCustomPicker),
@@ -726,7 +1203,7 @@ private fun ColorSelectorSection(
                         .background(color)
                         .border(
                             width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f),
+                            color = if (isSelected) selectedBorderColor else panelBorder,
                             shape = CircleShape
                         )
                         .clickable { onPresetSelected(hex) },

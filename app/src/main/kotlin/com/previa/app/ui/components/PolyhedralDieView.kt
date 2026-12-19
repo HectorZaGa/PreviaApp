@@ -1,13 +1,19 @@
 package com.previa.app.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,10 +30,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.previa.app.data.DiceFontFamily
+import com.previa.app.data.ResolvedDieAppearance
+import com.previa.app.ui.theme.PreviaTheme
 
 private val D6_PIP_COORDS: Map<Int, List<Pair<Float, Float>>> = mapOf(
     1 to listOf(0.50f to 0.50f),
@@ -42,6 +53,18 @@ private val D6_PIP_COORDS: Map<Int, List<Pair<Float, Float>>> = mapOf(
     )
 )
 
+fun DiceFontFamily.toComposeFontFamily(): FontFamily = when (this) {
+    DiceFontFamily.SANS -> FontFamily.SansSerif
+    DiceFontFamily.CONDENSED -> FontFamily.SansSerif
+    DiceFontFamily.SERIF -> FontFamily.Serif
+    DiceFontFamily.MONO -> FontFamily.Monospace
+}
+
+private fun isLightSurfaceColor(color: Color): Boolean {
+    val lum = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    return lum > 0.62f
+}
+
 @Composable
 fun PolyhedralDieView(
     value: Int,
@@ -53,8 +76,36 @@ fun PolyhedralDieView(
     modifier: Modifier = Modifier,
     usePipsForD6: Boolean = true,
     customDisplayText: String? = null,
-    customLabelText: String? = null
+    customLabelText: String? = null,
+    appearance: ResolvedDieAppearance? = null
 ) {
+    val isDarkTheme = PreviaTheme.colors.isDarkTheme
+    val bodyColor = appearance?.let { Color(it.bodyColorArgb) }
+        ?: if (isDarkTheme) Color(0xFF272732) else Color(0xFF1E293B)
+    val inkColor = appearance?.let { Color(it.inkColorArgb) } ?: Color.White
+    val bodyIsLight = isLightSurfaceColor(bodyColor)
+
+    val topFill = lerp(bodyColor, Color.White, if (bodyIsLight) 0.18f else 0.22f)
+    val bottomFill = lerp(bodyColor, Color.Black, if (bodyIsLight) 0.12f else 0.28f)
+    val borderColor = when {
+        !isDarkTheme && bodyIsLight -> Color(0xFF0F172A).copy(alpha = 0.28f)
+        bodyIsLight -> Color.White.copy(alpha = 0.65f)
+        else -> Color.White.copy(alpha = 0.34f)
+    }
+    val facetColor = if (bodyIsLight) {
+        Color(0xFF0F172A).copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.20f)
+    }
+
+    val fontFamily = (appearance?.fontFamily ?: DiceFontFamily.SANS).toComposeFontFamily()
+    val rawFontWeight = (appearance?.fontWeight ?: 700).coerceIn(200, 900)
+    val fontWeight = FontWeight(rawFontWeight)
+    val fontScale = (appearance?.fontScale ?: 1.0f).coerceIn(0.65f, 1.35f)
+    val isCondensed = appearance?.fontFamily == DiceFontFamily.CONDENSED
+    val showFloorDot = appearance?.showFloorDot ?: true
+    val showFloorBar = appearance?.showFloorBar ?: false
+
     Box(
         modifier = modifier
             .size(size)
@@ -74,14 +125,12 @@ fun PolyhedralDieView(
             val w = this.size.width
             val h = this.size.height
             val fillBrush = Brush.linearGradient(
-                colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f)),
+                colors = listOf(topFill, bodyColor, bottomFill),
                 start = Offset.Zero,
                 end = Offset(w, h)
             )
-            val borderStroke = Stroke(width = w * 0.03f, join = StrokeJoin.Round)
+            val borderStroke = Stroke(width = w * 0.032f, join = StrokeJoin.Round)
             val facetStroke = Stroke(width = w * 0.016f, join = StrokeJoin.Round)
-            val borderColor = Color.White.copy(alpha = 0.50f)
-            val facetColor = Color.White.copy(alpha = 0.22f)
 
             fun polygon(points: List<Pair<Float, Float>>): Path = Path().apply {
                 points.forEachIndexed { index, (px, py) ->
@@ -112,13 +161,13 @@ fun PolyhedralDieView(
                         D6_PIP_COORDS[value.coerceIn(1, 6)].orEmpty().forEach { (px, py) ->
                             val center = Offset(px * w, py * h)
                             drawCircle(
-                                color = Color.White.copy(alpha = 0.25f),
-                                radius = w * 0.115f,
+                                color = inkColor.copy(alpha = 0.22f),
+                                radius = w * 0.112f,
                                 center = center
                             )
                             drawCircle(
-                                color = Color.White,
-                                radius = w * 0.085f,
+                                color = inkColor,
+                                radius = w * 0.084f,
                                 center = center
                             )
                         }
@@ -194,7 +243,7 @@ fun PolyhedralDieView(
                         )
                     )
                     drawPath(outer, brush = fillBrush)
-                    drawPath(outer, color = Color.White.copy(alpha = 0.55f), style = borderStroke)
+                    drawPath(outer, color = borderColor, style = borderStroke)
                     drawCircle(
                         color = facetColor,
                         radius = w * 0.33f,
@@ -210,33 +259,78 @@ fun PolyhedralDieView(
         if (sides != 6 || !usePipsForD6) {
             val displayText = customDisplayText ?: value.toString()
             val labelText = customLabelText ?: "d$sides"
-            val valueSize = when {
-                size <= 104.dp && displayText.length >= 3 -> 24.sp
-                size <= 104.dp -> 30.sp
-                displayText.length >= 3 -> 30.sp
-                else -> 38.sp
+            val isSixOrNine = displayText == "6" || displayText == "9"
+            val baseValueSp = when {
+                size <= 104.dp && displayText.length >= 3 -> 24f
+                size <= 104.dp -> 30f
+                displayText.length >= 3 -> 30f
+                else -> 38f
+            }
+            val valueSize = (baseValueSp * fontScale).coerceIn(14f, 54f).sp
+            val strokePx = when {
+                rawFontWeight >= 900 -> baseValueSp * fontScale * 0.17f
+                rawFontWeight >= 800 -> baseValueSp * fontScale * 0.085f
+                else -> 0f
             }
             val topPadding = if (sides == 4) 18.dp else 0.dp
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(top = topPadding)
             ) {
-                Text(
-                    text = displayText,
-                    style = MaterialTheme.typography.displaySmall.copy(
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.graphicsLayer {
+                        if (isCondensed) scaleX = 0.82f
+                    }
+                ) {
+                    val numberStyle = MaterialTheme.typography.displaySmall.copy(
+                        fontFamily = fontFamily,
                         fontSize = valueSize,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = fontWeight,
                         lineHeight = valueSize
-                    ),
-                    color = Color.White
-                )
+                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (strokePx > 0f) {
+                            Text(
+                                text = displayText,
+                                style = numberStyle.copy(
+                                    drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round)
+                                ),
+                                color = inkColor
+                            )
+                        }
+                        Text(
+                            text = displayText,
+                            style = numberStyle,
+                            color = inkColor
+                        )
+                    }
+                    if (isSixOrNine && showFloorDot) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 2.dp, bottom = 5.dp)
+                                .size(((if (size <= 104.dp) 4f else 5f) * fontScale).coerceIn(3f, 7f).dp)
+                                .background(inkColor, RoundedCornerShape(50))
+                        )
+                    }
+                }
+                if (isSixOrNine && showFloorBar) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(((if (size <= 104.dp) 18f else 22f) * fontScale).coerceIn(12f, 32f).dp)
+                            .height((2.5f + if (rawFontWeight >= 800) 0.8f else 0f).dp)
+                            .background(inkColor, RoundedCornerShape(50))
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = labelText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
                         letterSpacing = 0.6.sp
                     ),
-                    color = Color(0xFFF0ABFC).copy(alpha = 0.88f)
+                    color = inkColor.copy(alpha = 0.72f)
                 )
             }
         }
@@ -245,6 +339,7 @@ fun PolyhedralDieView(
 
 /**
  * Icono compacto de dado con su silueta poliédrica y solo el número de caras en el centro.
+ * Adapta automáticamente sus colores al tema claro y oscuro.
  */
 @Composable
 fun PolyhedralDieIconBadge(
@@ -254,6 +349,20 @@ fun PolyhedralDieIconBadge(
     size: Dp = 36.dp,
     showPips: Boolean = false
 ) {
+    val themeColors = PreviaTheme.colors
+    val baseColor = if (selected) themeColors.onAccent else themeColors.textPrimary
+    val strokeColor = if (selected) {
+        baseColor
+    } else {
+        baseColor.copy(alpha = if (themeColors.isDarkTheme) 0.72f else 0.76f)
+    }
+    val fillColor = if (selected) {
+        baseColor.copy(alpha = 0.22f)
+    } else {
+        baseColor.copy(alpha = if (themeColors.isDarkTheme) 0.08f else 0.06f)
+    }
+    val contentColor = if (selected) baseColor else baseColor.copy(alpha = 0.90f)
+
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -261,8 +370,6 @@ fun PolyhedralDieIconBadge(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
             val h = this.size.height
-            val strokeColor = if (selected) Color.White else Color.White.copy(alpha = 0.65f)
-            val fillColor = if (selected) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f)
             val stroke = Stroke(width = w * 0.065f, join = StrokeJoin.Round)
 
             fun polygon(points: List<Pair<Float, Float>>): Path = Path().apply {
@@ -290,7 +397,6 @@ fun PolyhedralDieIconBadge(
                         style = stroke
                     )
                     if (showPips) {
-                        val pipColor = if (selected) Color.White else Color.White.copy(alpha = 0.92f)
                         val iconPips6 = listOf(
                             0.35f to 0.31f, 0.65f to 0.31f,
                             0.35f to 0.50f, 0.65f to 0.50f,
@@ -298,7 +404,7 @@ fun PolyhedralDieIconBadge(
                         )
                         iconPips6.forEach { (px, py) ->
                             drawCircle(
-                                color = pipColor,
+                                color = contentColor,
                                 radius = w * 0.052f,
                                 center = Offset(px * w, py * h)
                             )
@@ -368,7 +474,7 @@ fun PolyhedralDieIconBadge(
                     fontWeight = FontWeight.Black,
                     letterSpacing = 0.sp
                 ),
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.90f),
+                color = contentColor,
                 modifier = Modifier.padding(top = if (sides == 4) 6.dp else 0.dp)
             )
         }

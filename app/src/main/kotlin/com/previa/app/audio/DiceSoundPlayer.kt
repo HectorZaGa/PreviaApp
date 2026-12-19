@@ -58,6 +58,58 @@ object DiceSoundPlayer {
         }
     }
 
+    fun playRevealCue() {
+        playToneBurst(durationMs = 75, volume = 0.15, freqAt = { 587.33 })
+        playToneBurst(durationMs = 110, delayMs = 70, volume = 0.17, freqAt = { 880.0 })
+    }
+
+    fun playTenPercentWarning() {
+        playToneBurst(durationMs = 115, volume = 0.42, freqAt = { 784.0 })
+        playToneBurst(durationMs = 140, delayMs = 105, volume = 0.44, freqAt = { 659.25 })
+    }
+
+    fun playTenSecondTick(secondsLeft: Int) {
+        val pitchBoost = ((10 - secondsLeft).coerceIn(0, 9)) * 18.0
+        playToneBurst(
+            durationMs = 68,
+            volume = 0.36,
+            waveform = { phase ->
+                val t = (phase / (2.0 * PI)) % 1.0
+                if (t < 0.5) 4.0 * t - 1.0 else 3.0 - 4.0 * t
+            },
+            freqAt = { 1046.5 + pitchBoost }
+        )
+    }
+
+    fun playCountdownBeat(step: Int) {
+        val freq = when (step) {
+            3 -> 1318.5
+            2 -> 1567.98
+            else -> 2093.0
+        }
+        playToneBurst(
+            durationMs = 165,
+            volume = 0.54,
+            waveform = { phase ->
+                val t = (phase / (2.0 * PI)) % 1.0
+                if (t < 0.5) 4.0 * t - 1.0 else 3.0 - 4.0 * t
+            },
+            freqAt = { freq }
+        )
+    }
+
+    fun playTimeUpHorn() {
+        playToneBurst(
+            durationMs = 620,
+            volume = 0.56,
+            waveform = { phase ->
+                val t = (phase / (2.0 * PI)) % 1.0
+                2.0 * t - 1.0
+            },
+            freqAt = { progress -> 340.0 - 165.0 * progress }
+        )
+    }
+
     private fun playToneBurst(
         durationMs: Int,
         delayMs: Long = 0L,
