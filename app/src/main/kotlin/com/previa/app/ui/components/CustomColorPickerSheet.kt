@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -104,6 +105,7 @@ fun CustomColorPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PreviaTheme.colors.sheetBackground,
         contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -438,6 +440,7 @@ fun CustomGradientPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PreviaTheme.colors.sheetBackground,
         contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -815,6 +818,7 @@ fun IconPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PreviaTheme.colors.sheetBackground,
         contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

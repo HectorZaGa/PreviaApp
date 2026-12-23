@@ -58,7 +58,8 @@ data class CustomDiceRule(
     val title: String,
     val description: String,
     val colorHex: String,
-    val iconId: String
+    val iconId: String,
+    val linkedGame: String? = null
 )
 
 data class DiceRuleProfile(
@@ -225,7 +226,8 @@ object DiceRulesRepository {
                         title = obj.optString("title", ""),
                         description = obj.optString("desc", ""),
                         colorHex = colorToHex(parseColor(rawColor)),
-                        iconId = obj.optString("icon", RULE_ICONS.first().id)
+                        iconId = obj.optString("icon", RULE_ICONS.first().id),
+                        linkedGame = obj.optString("linkedGame", "").ifBlank { null }
                     )
                 )
             }
@@ -242,6 +244,9 @@ object DiceRulesRepository {
                     put("desc", rule.description)
                     put("colorHex", rule.colorHex)
                     put("icon", rule.iconId)
+                    if (!rule.linkedGame.isNullOrBlank()) {
+                        put("linkedGame", rule.linkedGame)
+                    }
                 }
             )
         }

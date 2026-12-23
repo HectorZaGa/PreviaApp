@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
@@ -108,6 +109,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.audio.DiceSoundPlayer
+import com.previa.app.data.PreviaScreen
 import com.previa.app.ui.components.PreviaGameTopBar
 import com.previa.app.ui.components.PreviaGlassCard
 import com.previa.app.ui.components.PreviaPrimaryButton
@@ -159,6 +161,20 @@ private val TIMER_OPTIONS_SEC = listOf(30, 60, 90, 120, 180)
 
 private fun normalizePromptKey(value: String): String =
     value.trim().lowercase().replace(Regex("\\s+"), " ")
+
+private const val LINKED_GAME_PREFIX = "__GAME__:"
+
+private fun encodeLinkedGameEntry(screen: PreviaScreen): String = "$LINKED_GAME_PREFIX${screen.name}"
+
+private fun parseLinkedGameEntry(entry: String?): PreviaScreen? {
+    if (entry.isNullOrBlank() || !entry.startsWith(LINKED_GAME_PREFIX)) return null
+    return PreviaScreen.fromNameOrNull(entry.removePrefix(LINKED_GAME_PREFIX))
+}
+
+private fun formatPoolEntryLabel(entry: String): String {
+    val linked = parseLinkedGameEntry(entry)
+    return if (linked != null) "Jugar: ${linked.displayName}" else entry
+}
 
 private data class AssignmentResult(
     val assignments: List<GuessWhoTurnAssignment>,
@@ -252,6 +268,10 @@ private fun buildFairAssignments(
 fun GuessWhoScreen(
     onFullscreenChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
+    onNavigateToGame: (PreviaScreen) -> Unit = {},
+    roomPlayers: List<String> = emptyList(),
+    isMultiplayer: Boolean = false,
+    isRoomOwner: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -283,10 +303,17 @@ fun GuessWhoScreen(
     var newRewardInput by remember { mutableStateOf("") }
     var rewardError by remember { mutableStateOf<String?>(null) }
 
-    // Lista de jugadores (sin límite)
-    val players = remember { mutableStateListOf<String>() }
+    // Lista de jugadores (en sala multiplayer se alimenta directo de los usuarios conectados)
+    val players = remember { mutableStateListOf<String>().apply { addAll(roomPlayers) } }
     var newPlayerName by remember { mutableStateOf("") }
     var playerError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isMultiplayer, roomPlayers) {
+        if (isMultiplayer && roomPlayers.isNotEmpty()) {
+            players.clear()
+            players.addAll(roomPlayers)
+        }
+    }
 
     // Carga secreta
     var submitIndex by remember { mutableIntStateOf(0) }
@@ -422,7 +449,20 @@ fun GuessWhoScreen(
         pendingOutcomePrompt = assignments.getOrNull(currentTurnIndex)?.assignedPrompt.orEmpty()
         timeExpired = false
         remainingMs = timerSeconds * 1000L
-        goToPhase(GuessWhoPhase.OUTCOME_CARD)
+        if (outcomeText == null) {
+            // Si no hay premio o castigo configurado, omitir la pantalla intermedia
+            pendingOutcomeGuessed = null
+            pendingOutcomeText = null
+            pendingOutcomePrompt = ""
+            if (currentTurnIndex + 1 < assignments.size) {
+                currentTurnIndex += 1
+                goToPhase(GuessWhoPhase.TURN_PASS)
+            } else {
+                goToPhase(GuessWhoPhase.SUMMARY)
+            }
+        } else {
+            goToPhase(GuessWhoPhase.OUTCOME_CARD)
+        }
     }
 
     // Cronómetro de alta precisión en modo frente activo (3, 2, 1 uno por segundo + aviso 10% solo si >= 10s)
@@ -488,9 +528,12 @@ fun GuessWhoScreen(
                     assignedPrompt = pendingOutcomePrompt.ifBlank { activeTurn.assignedPrompt },
                     guessed = pendingOutcomeGuessed == true,
                     outcomeText = pendingOutcomeText,
-                    hasRewardsConfigured = useRewards,
-                    hasPenaltiesConfigured = usePenalties,
+                    canRedirectGame = !isMultiplayer || isRoomOwner,
                     isLastTurn = currentTurnIndex + 1 >= assignments.size,
+                    onRedirectToGame = { target ->
+                        onFullscreenChanged(false)
+                        onNavigateToGame(target)
+                    },
                     onNext = {
                         pendingOutcomeGuessed = null
                         pendingOutcomeText = null
@@ -630,6 +673,11 @@ fun GuessWhoScreen(
                         onRemovePenalty = { idx ->
                             if (idx in penaltyPool.indices) penaltyPool.removeAt(idx)
                         },
+                        onAddLinkedPenaltyGame = { target ->
+                            val encoded = encodeLinkedGameEntry(target)
+                            if (encoded !in penaltyPool) penaltyPool.add(encoded)
+                            penaltyError = null
+                        },
                         onUseRewardsChanged = { useRewards = it },
                         onNewRewardInputChanged = {
                             newRewardInput = it
@@ -648,7 +696,28 @@ fun GuessWhoScreen(
                         onRemoveReward = { idx ->
                             if (idx in rewardPool.indices) rewardPool.removeAt(idx)
                         },
-                        onNext = { goToPhase(GuessWhoPhase.PLAYERS) }
+                        onAddLinkedRewardGame = { target ->
+                            val encoded = encodeLinkedGameEntry(target)
+                            if (encoded !in rewardPool) rewardPool.add(encoded)
+                            rewardError = null
+                        },
+                        onNext = {
+                            if (isMultiplayer) {
+                                // En sala multiplayer no hay pantalla de agregar usuarios: se usa la lista de conectados
+                                if (players.size >= 2) {
+                                    submissions.clear()
+                                    blockedPromptsByPlayer.clear()
+                                    submitIndex = 0
+                                    currentSecretText = ""
+                                    secretError = null
+                                    goToPhase(GuessWhoPhase.SUBMIT_SHIELD)
+                                } else {
+                                    goToPhase(GuessWhoPhase.PLAYERS)
+                                }
+                            } else {
+                                goToPhase(GuessWhoPhase.PLAYERS)
+                            }
+                        }
                     )
                 }
 
@@ -657,6 +726,7 @@ fun GuessWhoScreen(
                         players = players,
                         newPlayerName = newPlayerName,
                         errorMessage = playerError,
+                        isReadOnlyRoomRoster = isMultiplayer,
                         onNewPlayerNameChanged = {
                             newPlayerName = it
                             playerError = null
@@ -881,10 +951,12 @@ private fun GuessWhoSetupStep(
     onNewPenaltyInputChanged: (String) -> Unit,
     onAddPenalty: () -> Unit,
     onRemovePenalty: (Int) -> Unit,
+    onAddLinkedPenaltyGame: (PreviaScreen) -> Unit,
     onUseRewardsChanged: (Boolean) -> Unit,
     onNewRewardInputChanged: (String) -> Unit,
     onAddReward: () -> Unit,
     onRemoveReward: (Int) -> Unit,
+    onAddLinkedRewardGame: (PreviaScreen) -> Unit,
     onNext: () -> Unit
 ) {
     val themeColors = PreviaTheme.colors
@@ -1265,7 +1337,8 @@ private fun GuessWhoSetupStep(
             onToggle = onUsePenaltiesChanged,
             onInputChanged = onNewPenaltyInputChanged,
             onAdd = onAddPenalty,
-            onRemove = onRemovePenalty
+            onRemove = onRemovePenalty,
+            onAddLinkedGame = onAddLinkedPenaltyGame
         )
 
         // Lista de premios (vacía por defecto)
@@ -1283,7 +1356,8 @@ private fun GuessWhoSetupStep(
             onToggle = onUseRewardsChanged,
             onInputChanged = onNewRewardInputChanged,
             onAdd = onAddReward,
-            onRemove = onRemoveReward
+            onRemove = onRemoveReward,
+            onAddLinkedGame = onAddLinkedRewardGame
         )
 
         PreviaPrimaryButton(
@@ -1310,7 +1384,8 @@ private fun PoolEditorCard(
     onToggle: (Boolean) -> Unit,
     onInputChanged: (String) -> Unit,
     onAdd: () -> Unit,
-    onRemove: (Int) -> Unit
+    onRemove: (Int) -> Unit,
+    onAddLinkedGame: (PreviaScreen) -> Unit
 ) {
     val themeColors = PreviaTheme.colors
     PreviaGlassCard(
@@ -1408,6 +1483,54 @@ private fun PoolEditorCard(
                     )
                 }
 
+                // Agregar otro juego como opción en la lista
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "O AGREGAR OTRO JUEGO:",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = themeColors.textMuted
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PreviaScreen.linkableGames(exclude = PreviaScreen.GuessWho).forEach { game ->
+                            val alreadyAdded = encodeLinkedGameEntry(game) in items
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (alreadyAdded) accentColor.copy(alpha = 0.22f) else themeColors.buttonSurface)
+                                    .border(
+                                        1.dp,
+                                        if (alreadyAdded) accentColor else themeColors.cardBorder,
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable { onAddLinkedGame(game) }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "+ ${game.displayName}",
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                    color = if (alreadyAdded) accentColor else themeColors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (items.isEmpty()) {
                     Text(
                         text = emptyHint,
@@ -1417,6 +1540,7 @@ private fun PoolEditorCard(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items.forEachIndexed { idx, entry ->
+                            val isGame = parseLinkedGameEntry(entry) != null
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1427,11 +1551,27 @@ private fun PoolEditorCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "• $entry",
-                                    style = MaterialTheme.typography.bodySmall.copy(color = themeColors.textPrimary),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
-                                )
+                                ) {
+                                    if (isGame) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SportsEsports,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isGame) formatPoolEntryLabel(entry) else "• $entry",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = themeColors.textPrimary,
+                                            fontWeight = if (isGame) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    )
+                                }
                                 IconButton(onClick = { onRemove(idx) }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -1454,6 +1594,7 @@ private fun GuessWhoPlayersStep(
     players: List<String>,
     newPlayerName: String,
     errorMessage: String?,
+    isReadOnlyRoomRoster: Boolean = false,
     onNewPlayerNameChanged: (String) -> Unit,
     onAddPlayer: () -> Unit,
     onRemovePlayer: (Int) -> Unit,
@@ -1498,49 +1639,55 @@ private fun GuessWhoPlayersStep(
                 }
 
                 Text(
-                    text = "Agrega todos los jugadores que quieran participar (mínimo 2, sin límite).",
+                    text = if (isReadOnlyRoomRoster) {
+                        "Jugadores conectados desde la sala (se requieren al menos 2 para iniciar)."
+                    } else {
+                        "Agrega todos los jugadores que quieran participar (mínimo 2, sin límite)."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = themeColors.textMuted
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newPlayerName,
-                        onValueChange = onNewPlayerNameChanged,
-                        placeholder = { Text("Nombre del jugador") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Words,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { onAddPlayer() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = themeColors.accent,
-                            unfocusedBorderColor = themeColors.cardBorder,
-                            focusedTextColor = themeColors.textPrimary,
-                            unfocusedTextColor = themeColors.textPrimary
-                        )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(themeColors.accent)
-                            .clickable(onClick = onAddPlayer),
-                        contentAlignment = Alignment.Center
+                if (!isReadOnlyRoomRoster) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Agregar jugador",
-                            tint = themeColors.onAccent,
-                            modifier = Modifier.size(26.dp)
+                        OutlinedTextField(
+                            value = newPlayerName,
+                            onValueChange = onNewPlayerNameChanged,
+                            placeholder = { Text("Nombre del jugador") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { onAddPlayer() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = themeColors.accent,
+                                unfocusedBorderColor = themeColors.cardBorder,
+                                focusedTextColor = themeColors.textPrimary,
+                                unfocusedTextColor = themeColors.textPrimary
+                            )
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(themeColors.accent)
+                                .clickable(onClick = onAddPlayer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Agregar jugador",
+                                tint = themeColors.onAccent,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1608,13 +1755,15 @@ private fun GuessWhoPlayersStep(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = { onRemovePlayer(idx) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Quitar",
-                                        tint = themeColors.textMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                if (!isReadOnlyRoomRoster) {
+                                    IconButton(onClick = { onRemovePlayer(idx) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Quitar",
+                                            tint = themeColors.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1925,9 +2074,9 @@ private fun OutcomeLandscapeOverlay(
     assignedPrompt: String,
     guessed: Boolean,
     outcomeText: String?,
-    hasRewardsConfigured: Boolean,
-    hasPenaltiesConfigured: Boolean,
+    canRedirectGame: Boolean,
     isLastTurn: Boolean,
+    onRedirectToGame: (PreviaScreen) -> Unit,
     onNext: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -1935,6 +2084,7 @@ private fun OutcomeLandscapeOverlay(
     val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val swipeThresholdPx = with(density) { 105.dp.toPx() }
 
+    val linkedGame = parseLinkedGameEntry(outcomeText)
     var dragX by remember(playerName, assignedPrompt, guessed) { mutableFloatStateOf(0f) }
     var dragY by remember(playerName, assignedPrompt, guessed) { mutableFloatStateOf(0f) }
     var nextTriggered by remember(playerName, assignedPrompt, guessed) { mutableStateOf(false) }
@@ -1950,10 +2100,16 @@ private fun OutcomeLandscapeOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(bgBrush)
-            .clickable(enabled = !nextTriggered) {
-                nextTriggered = true
-                onNext()
-            },
+            .then(
+                if (linkedGame == null) {
+                    Modifier.clickable(enabled = !nextTriggered) {
+                        nextTriggered = true
+                        onNext()
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         val portraitW = maxWidth
@@ -1963,32 +2119,38 @@ private fun OutcomeLandscapeOverlay(
             modifier = Modifier
                 .requiredSize(width = portraitH, height = portraitW)
                 .graphicsLayer { rotationZ = 90f }
-                .pointerInput(playerName, assignedPrompt, guessed) {
-                    detectDragGestures(
-                        onDragEnd = {
-                            if (!nextTriggered && hypot(dragX, dragY) >= swipeThresholdPx) {
-                                nextTriggered = true
-                                onNext()
-                            } else {
-                                dragX = 0f
-                                dragY = 0f
-                            }
-                        },
-                        onDragCancel = {
-                            dragX = 0f
-                            dragY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragX += dragAmount.x
-                            dragY += dragAmount.y
-                            if (!nextTriggered && hypot(dragX, dragY) >= swipeThresholdPx * 1.25f) {
-                                nextTriggered = true
-                                onNext()
-                            }
+                .then(
+                    if (linkedGame == null) {
+                        Modifier.pointerInput(playerName, assignedPrompt, guessed) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    if (!nextTriggered && hypot(dragX, dragY) >= swipeThresholdPx) {
+                                        nextTriggered = true
+                                        onNext()
+                                    } else {
+                                        dragX = 0f
+                                        dragY = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    dragX = 0f
+                                    dragY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragX += dragAmount.x
+                                    dragY += dragAmount.y
+                                    if (!nextTriggered && hypot(dragX, dragY) >= swipeThresholdPx * 1.25f) {
+                                        nextTriggered = true
+                                        onNext()
+                                    }
+                                }
+                            )
                         }
-                    )
-                }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(
                     start = statusTopDp + 20.dp,
                     end = navBottomDp + 20.dp,
@@ -2012,44 +2174,54 @@ private fun OutcomeLandscapeOverlay(
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = if (guessed) Icons.Rounded.EmojiEvents else Icons.Rounded.WarningAmber,
+                    imageVector = when {
+                        linkedGame != null -> Icons.Rounded.SportsEsports
+                        guessed -> Icons.Rounded.EmojiEvents
+                        else -> Icons.Rounded.WarningAmber
+                    },
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(52.dp)
                 )
                 Text(
                     text = if (guessed) "¡PREMIO!" else "¡CASTIGO!",
                     style = MaterialTheme.typography.displaySmall.copy(
-                        fontSize = 54.sp,
+                        fontSize = 48.sp,
                         fontWeight = FontWeight.Black
                     ),
                     color = Color.White,
                     textAlign = TextAlign.Center
                 )
-                val bodyMsg = when {
-                    outcomeText != null -> outcomeText
-                    guessed && !hasRewardsConfigured -> "¡Adivinaste! (No hay premios configurados)"
-                    !guessed && !hasPenaltiesConfigured -> "¡Perdiste! (No hay castigos configurados)"
-                    guessed -> "¡Adivinaste!"
-                    else -> "¡Te toca tomar!"
+                val bodyMsg = if (linkedGame != null) {
+                    "¡Toca jugar ${linkedGame.displayName}!"
+                } else {
+                    outcomeText.orEmpty()
                 }
                 Text(
                     text = bodyMsg,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 26.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                     textAlign = TextAlign.Center
                 )
+                if (linkedGame != null) {
+                    Text(
+                        text = "¿Quieres redirigirte a ${linkedGame.displayName} ahora?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                        textAlign = TextAlign.Center
+                    )
+                }
                 if (assignedPrompt.isNotBlank()) {
                     Text(
                         text = "Te había tocado: $assignedPrompt",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.80f),
+                        color = Color.White.copy(alpha = 0.78f),
                         textAlign = TextAlign.Center
                     )
                 }
@@ -2058,44 +2230,102 @@ private fun OutcomeLandscapeOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(0.65f),
+                    .fillMaxWidth(if (linkedGame != null) 0.82f else 0.65f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(accentColor)
-                        .clickable(enabled = !nextTriggered) {
-                            nextTriggered = true
-                            onNext()
-                        }
-                        .padding(vertical = 15.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                if (linkedGame != null && canRedirectGame) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = if (isLastTurn) "VER RESUMEN" else "SIGUIENTE",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                .clickable(enabled = !nextTriggered) {
+                                    nextTriggered = true
+                                    onNext()
+                                }
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isLastTurn) "VER RESUMEN" else "SEGUIR AQUÍ",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(accentColor)
+                                .clickable(enabled = !nextTriggered) {
+                                    nextTriggered = true
+                                    onRedirectToGame(linkedGame)
+                                }
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SportsEsports,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "IR A ${linkedGame.displayName.uppercase()}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(accentColor)
+                            .clickable(enabled = !nextTriggered) {
+                                nextTriggered = true
+                                onNext()
+                            }
+                            .padding(vertical = 15.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isLastTurn) "VER RESUMEN" else "SIGUIENTE",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Toca o desliza para continuar",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
                 }
-                Text(
-                    text = "Toca o desliza para continuar",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
-                    color = Color.White.copy(alpha = 0.72f)
-                )
             }
         }
     }
@@ -2807,8 +3037,9 @@ private fun GuessWhoSummaryStep(
                             )
                             if (item.rewardOrPenalty != null) {
                                 Spacer(Modifier.height(4.dp))
+                                val formattedOutcome = formatPoolEntryLabel(item.rewardOrPenalty)
                                 Text(
-                                    text = if (ok) "Premio: ${item.rewardOrPenalty}" else "Castigo: ${item.rewardOrPenalty}",
+                                    text = if (ok) "Premio: $formattedOutcome" else "Castigo: $formattedOutcome",
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (ok) PreviaColors.Emerald else PreviaColors.Amber
                                 )

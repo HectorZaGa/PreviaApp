@@ -12,7 +12,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -68,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +93,7 @@ import com.previa.app.data.CustomDiceRule
 import com.previa.app.data.DiceRuleProfile
 import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
+import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
 import com.previa.app.ui.components.CustomColorPickerBottomSheet
 import com.previa.app.ui.components.IconPickerBottomSheet
@@ -122,7 +128,9 @@ fun RulesManagementScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
     var expandedRuleId by remember { mutableStateOf<Long?>(null) }
+    var pendingScrollToRuleId by remember { mutableStateOf<Long?>(null) }
     var colorPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var iconPickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
     var facePickerRule by remember { mutableStateOf<CustomDiceRule?>(null) }
@@ -131,6 +139,15 @@ fun RulesManagementScreen(
 
     val sortedRules = remember(rulesState.rules) {
         rulesState.rules.sortedBy { it.face }
+    }
+
+    LaunchedEffect(pendingScrollToRuleId, sortedRules) {
+        val targetId = pendingScrollToRuleId ?: return@LaunchedEffect
+        val targetIndex = sortedRules.indexOfFirst { it.id == targetId }
+        if (targetIndex >= 0) {
+            listState.animateScrollToItem(targetIndex)
+            pendingScrollToRuleId = null
+        }
     }
 
     BackHandler(onBack = onBack)
@@ -376,6 +393,7 @@ fun RulesManagementScreen(
                         }
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 86.dp)
@@ -393,6 +411,7 @@ fun RulesManagementScreen(
                                     onDuplicate = { draft ->
                                         val copy = onDuplicateRule(draft)
                                         expandedRuleId = copy.id
+                                        pendingScrollToRuleId = copy.id
                                     },
                                     onDelete = {
                                         if (expandedRuleId == rule.id) expandedRuleId = null
@@ -420,6 +439,7 @@ fun RulesManagementScreen(
                         onClick = {
                             val created = onAddRule()
                             expandedRuleId = created.id
+                            pendingScrollToRuleId = created.id
                         },
                         shape = CircleShape,
                         containerColor = PreviaTheme.colors.accent,
@@ -427,7 +447,7 @@ fun RulesManagementScreen(
                         elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 4.dp, bottom = 6.dp)
+                            .padding(end = 6.dp, bottom = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
@@ -745,6 +765,29 @@ private fun CollapsibleRuleCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    val linkedTarget = PreviaScreen.fromNameOrNull(rule.linkedGame)
+                    if (linkedTarget != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SportsEsports,
+                                contentDescription = null,
+                                tint = PreviaColors.Cyan,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Redirige a ${linkedTarget.displayName}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.sp
+                                ),
+                                color = PreviaColors.Cyan
+                            )
+                        }
+                    }
                 }
                 IconButton(onClick = onExpand) {
                     Icon(
@@ -846,6 +889,76 @@ private fun CollapsibleRuleCard(
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Enlazar otro juego (opcional): al tocar esta cara preguntará si redirigir
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = null,
+                            tint = PreviaTheme.colors.accentContent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "ENLAZAR OTRO JUEGO (OPCIONAL)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = PreviaTheme.colors.textMuted
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val noneSelected = rule.linkedGame.isNullOrBlank()
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (noneSelected) accentColor else PreviaTheme.colors.buttonSurface)
+                                .border(
+                                    1.dp,
+                                    if (noneSelected) accentColor else PreviaTheme.colors.cardBorder,
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable { onLiveUpdate(rule.copy(linkedGame = null)) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Ninguno",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                color = if (noneSelected) Color.White else PreviaTheme.colors.textPrimary
+                            )
+                        }
+                        PreviaScreen.linkableGames(exclude = PreviaScreen.Dice).forEach { target ->
+                            val selected = rule.linkedGame == target.name
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) accentColor else PreviaTheme.colors.buttonSurface)
+                                    .border(
+                                        1.dp,
+                                        if (selected) accentColor else PreviaTheme.colors.cardBorder,
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable {
+                                        val autoTitle = if (rule.title.isBlank()) "Jugar ${target.displayName}" else rule.title
+                                        onLiveUpdate(rule.copy(title = autoTitle, linkedGame = target.name))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = target.displayName,
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                    color = if (selected) Color.White else PreviaTheme.colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // 1) Selector de Icono (arriba de los colores)
                 Row(
@@ -961,6 +1074,7 @@ private fun FacePickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PreviaTheme.colors.sheetBackground,
         contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -1049,6 +1163,7 @@ private fun RuleProfilesBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PreviaTheme.colors.sheetBackground,
         contentColor = PreviaTheme.colors.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

@@ -1,0 +1,296 @@
+package com.previa.app.multiplayer
+
+import com.previa.app.data.CustomDiceRule
+import com.previa.app.data.DiceAppearanceState
+import com.previa.app.data.DiceFontFamily
+import com.previa.app.data.DiceRuleProfile
+import com.previa.app.data.DiceRulesState
+import com.previa.app.data.DiceSurfaceStyle
+import com.previa.app.data.DiceType
+import com.previa.app.data.DieSlotAppearance
+import com.previa.app.data.MarblePattern
+import com.previa.app.data.PreviaScreen
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class RoomTransportType(val id: String, val label: String) {
+    WIFI_QR("wifi_qr", "Wi-Fi + QR"),
+    NEARBY("nearby", "Google Nearby"),
+    BLUETOOTH_CLASSIC("bluetooth", "Bluetooth clásico");
+
+    companion object {
+        fun fromId(id: String?): RoomTransportType =
+            entries.firstOrNull { it.id == id } ?: WIFI_QR
+    }
+}
+
+data class RoomPlayer(
+    val id: String,
+    val name: String,
+    val isOwner: Boolean,
+    val diceAppearance: DiceAppearanceState = DiceAppearanceState()
+)
+
+data class RoomDiceState(
+    val diceType: DiceType = DiceType.D6_PIPS,
+    val diceCount: Int = 1,
+    val rulesState: DiceRulesState = DiceRulesState(),
+    val turnIndex: Int = 0,
+    val showRosterFirst: Boolean = true,
+    val lastRollId: Int = 0,
+    val lastRollerId: String? = null,
+    val lastRollerName: String? = null,
+    val lastRollerAppearance: DiceAppearanceState? = null,
+    val lastValues: List<Int> = listOf(6, 6, 6),
+    val lastMatchedRules: List<CustomDiceRule> = emptyList()
+)
+
+data class RoomState(
+    val isActive: Boolean = false,
+    val isConnecting: Boolean = false,
+    val isOwner: Boolean = false,
+    val transportType: RoomTransportType = RoomTransportType.WIFI_QR,
+    val roomCode: String = "",
+    val hostIp: String = "",
+    val hostCandidateIps: List<String> = emptyList(),
+    val hostPort: Int = WifiRoomTransport.DEFAULT_PORT,
+    val localPlayerId: String = "",
+    val localPlayerName: String = "",
+    val players: List<RoomPlayer> = emptyList(),
+    val activeScreen: PreviaScreen = PreviaScreen.MultiplayerLobby,
+    val diceState: RoomDiceState = RoomDiceState(),
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+) {
+    val currentTurnPlayer: RoomPlayer?
+        get() = if (players.isEmpty()) null else players[diceState.turnIndex.mod(players.size)]
+
+    val isLocalPlayersTurn: Boolean
+        get() = isActive && currentTurnPlayer?.id == localPlayerId
+
+    val localPlayer: RoomPlayer?
+        get() = players.firstOrNull { it.id == localPlayerId }
+}
+
+data class QrJoinPayload(
+    val ip: String,
+    val port: Int,
+    val code: String,
+    val candidateIps: List<String> = emptyList()
+)
+
+object RoomJsonCodec {
+    fun encodeAppearance(a: DiceAppearanceState): JSONObject = JSONObject().apply {
+        put("useDefault", a.useDefaultPerDie)
+        put("perDieEnabled", a.customizePerDie)
+        put("surface", a.surfaceStyle.id)
+        put("pattern", a.marblePattern.id)
+        put("body", a.bodyColorHex)
+        put("ink", a.inkColorHex)
+        put("fontFamily", a.fontFamily.id)
+        put("fontWeight", a.fontWeight)
+        put("fontScale", a.fontScale.toDouble())
+        put("floorDot", a.showFloorDot)
+        put("floorBar", a.showFloorBar)
+        put("slots", JSONArray().apply {
+            List(3) { i -> a.slotAt(i) }.forEach { slot ->
+                put(JSONObject().apply {
+                    put("surface", slot.surfaceStyle.id)
+                    put("pattern", slot.marblePattern.id)
+                    put("body", slot.bodyColorHex)
+                    put("ink", slot.inkColorHex)
+                })
+            }
+        })
+    }
+
+    fun decodeAppearance(obj: JSONObject?): DiceAppearanceState {
+        if (obj == null) return DiceAppearanceState()
+        val slotsArr = obj.optJSONArray("slots")
+        val slots = List(3) { i ->
+            val s = slotsArr?.optJSONObject(i)
+            if (s != null) {
+                DieSlotAppearance(
+                    surfaceStyle = DiceSurfaceStyle.fromId(s.optString("surface")),
+                    marblePattern = MarblePattern.fromId(s.optString("pattern")),
+                    bodyColorHex = s.optString("body", "#1D4ED8"),
+                    inkColorHex = s.optString("ink", "#FFFFFF")
+                )
+            } else {
+                DiceAppearanceState.defaultPerDieSlots()[i]
+            }
+        }
+        return DiceAppearanceState(
+            useDefaultPerDie = obj.optBoolean("useDefault", true),
+            customizePerDie = obj.optBoolean("perDieEnabled", false),
+            surfaceStyle = DiceSurfaceStyle.fromId(obj.optString("surface")),
+            marblePattern = MarblePattern.fromId(obj.optString("pattern")),
+            bodyColorHex = obj.optString("body", "#1D4ED8"),
+            inkColorHex = obj.optString("ink", "#FFFFFF"),
+            perDie = slots,
+            fontFamily = DiceFontFamily.fromId(obj.optString("fontFamily")),
+            fontWeight = obj.optInt("fontWeight", 700).coerceIn(200, 900),
+            fontScale = obj.optDouble("fontScale", 1.0).toFloat().coerceIn(0.65f, 1.35f),
+            showFloorDot = obj.optBoolean("floorDot", true),
+            showFloorBar = obj.optBoolean("floorBar", false)
+        )
+    }
+
+    fun encodeRule(r: CustomDiceRule): JSONObject = JSONObject().apply {
+        put("id", r.id)
+        put("face", r.face)
+        put("title", r.title)
+        put("desc", r.description)
+        put("color", r.colorHex)
+        put("icon", r.iconId)
+        if (!r.linkedGame.isNullOrBlank()) {
+            put("linkedGame", r.linkedGame)
+        }
+    }
+
+    fun decodeRule(obj: JSONObject): CustomDiceRule = CustomDiceRule(
+        id = obj.optLong("id", 0L),
+        face = obj.optInt("face", 1),
+        title = obj.optString("title", ""),
+        description = obj.optString("desc", ""),
+        colorHex = obj.optString("color", "#D946EF"),
+        iconId = obj.optString("icon", "casino"),
+        linkedGame = obj.optString("linkedGame", "").ifBlank { null }
+    )
+
+    fun encodeRulesState(rs: DiceRulesState): JSONObject = JSONObject().apply {
+        put("enabled", rs.enabled)
+        put("randomSingle", rs.randomSingleRule)
+        put("profileName", rs.activeProfile.name)
+        put("rules", JSONArray().apply {
+            rs.activeProfile.rules.forEach { put(encodeRule(it)) }
+        })
+    }
+
+    fun decodeRulesState(obj: JSONObject?): DiceRulesState {
+        if (obj == null) return DiceRulesState()
+        val arr = obj.optJSONArray("rules")
+        val rules = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(decodeRule(it)) }
+                }
+            }
+        }
+        return DiceRulesState(
+            enabled = obj.optBoolean("enabled", false),
+            randomSingleRule = obj.optBoolean("randomSingle", false),
+            activeProfileId = 1L,
+            profiles = listOf(
+                DiceRuleProfile(
+                    id = 1L,
+                    name = obj.optString("profileName", "Sala"),
+                    rules = rules
+                )
+            )
+        )
+    }
+
+    fun encodePlayer(p: RoomPlayer): JSONObject = JSONObject().apply {
+        put("id", p.id)
+        put("name", p.name)
+        put("isOwner", p.isOwner)
+        put("appearance", encodeAppearance(p.diceAppearance))
+    }
+
+    fun decodePlayer(obj: JSONObject): RoomPlayer = RoomPlayer(
+        id = obj.optString("id", ""),
+        name = obj.optString("name", "Jugador"),
+        isOwner = obj.optBoolean("isOwner", false),
+        diceAppearance = decodeAppearance(obj.optJSONObject("appearance"))
+    )
+
+    fun encodeRoomSnapshot(state: RoomState): JSONObject = JSONObject().apply {
+        put("type", "STATE")
+        put("roomCode", state.roomCode)
+        put("activeScreen", state.activeScreen.name)
+        put("players", JSONArray().apply {
+            state.players.forEach { put(encodePlayer(it)) }
+        })
+        put("dice", JSONObject().apply {
+            val d = state.diceState
+            put("diceType", d.diceType.id)
+            put("diceCount", d.diceCount)
+            put("rulesState", encodeRulesState(d.rulesState))
+            put("turnIndex", d.turnIndex)
+            put("showRosterFirst", d.showRosterFirst)
+            put("lastRollId", d.lastRollId)
+            put("lastRollerId", d.lastRollerId ?: JSONObject.NULL)
+            put("lastRollerName", d.lastRollerName ?: JSONObject.NULL)
+            if (d.lastRollerAppearance != null) {
+                put("lastRollerAppearance", encodeAppearance(d.lastRollerAppearance))
+            }
+            put("lastValues", JSONArray().apply {
+                d.lastValues.forEach { put(it) }
+            })
+            put("lastMatchedRules", JSONArray().apply {
+                d.lastMatchedRules.forEach { put(encodeRule(it)) }
+            })
+        })
+    }
+
+    fun applySnapshotToState(current: RoomState, obj: JSONObject): RoomState {
+        val playersArr = obj.optJSONArray("players")
+        val players = buildList {
+            if (playersArr != null) {
+                for (i in 0 until playersArr.length()) {
+                    playersArr.optJSONObject(i)?.let { add(decodePlayer(it)) }
+                }
+            }
+        }
+        val screenName = obj.optString("activeScreen", PreviaScreen.MultiplayerLobby.name)
+        val screen = runCatching { PreviaScreen.valueOf(screenName) }
+            .getOrDefault(PreviaScreen.MultiplayerLobby)
+
+        val dObj = obj.optJSONObject("dice")
+        val diceState = if (dObj != null) {
+            val valsArr = dObj.optJSONArray("lastValues")
+            val vals = buildList {
+                if (valsArr != null) {
+                    for (i in 0 until valsArr.length()) add(valsArr.optInt(i, 1))
+                }
+            }.ifEmpty { listOf(6, 6, 6) }
+
+            val matchedArr = dObj.optJSONArray("lastMatchedRules")
+            val matched = buildList {
+                if (matchedArr != null) {
+                    for (i in 0 until matchedArr.length()) {
+                        matchedArr.optJSONObject(i)?.let { add(decodeRule(it)) }
+                    }
+                }
+            }
+            RoomDiceState(
+                diceType = DiceType.fromId(dObj.optString("diceType")),
+                diceCount = dObj.optInt("diceCount", 1).coerceIn(1, 3),
+                rulesState = decodeRulesState(dObj.optJSONObject("rulesState")),
+                turnIndex = dObj.optInt("turnIndex", 0),
+                showRosterFirst = dObj.optBoolean("showRosterFirst", true),
+                lastRollId = dObj.optInt("lastRollId", 0),
+                lastRollerId = dObj.optString("lastRollerId", "").ifBlank { null },
+                lastRollerName = dObj.optString("lastRollerName", "").ifBlank { null },
+                lastRollerAppearance = if (dObj.has("lastRollerAppearance")) {
+                    decodeAppearance(dObj.optJSONObject("lastRollerAppearance"))
+                } else null,
+                lastValues = vals,
+                lastMatchedRules = matched
+            )
+        } else {
+            current.diceState
+        }
+
+        return current.copy(
+            isActive = true,
+            isConnecting = false,
+            roomCode = obj.optString("roomCode", current.roomCode),
+            players = players,
+            activeScreen = screen,
+            diceState = diceState,
+            errorMessage = null
+        )
+    }
+}

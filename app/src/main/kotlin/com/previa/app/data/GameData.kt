@@ -36,14 +36,31 @@ enum class DiceType(
     }
 }
 
-enum class PreviaScreen {
-    Menu,
-    Dice,
-    GuessWho,
-    NeverHaveIEver,
-    TruthOrDare,
-    SpinBottle,
-    KingsCup
+enum class PreviaScreen(val displayName: String) {
+    Menu("Menú"),
+    MultiplayerLobby("Salas Multiplayer"),
+    Dice("Dados de Tragos"),
+    GuessWho("Adivina Quién"),
+    NeverHaveIEver("Yo Nunca Nunca"),
+    TruthOrDare("Verdad, Reto o Shot"),
+    SpinBottle("La Botella Giratoria"),
+    KingsCup("Copa de Reyes");
+
+    companion object {
+        fun linkableGames(exclude: PreviaScreen? = null): List<PreviaScreen> = listOf(
+            Dice,
+            GuessWho,
+            NeverHaveIEver,
+            TruthOrDare,
+            SpinBottle,
+            KingsCup
+        ).filter { it != exclude }
+
+        fun fromNameOrNull(name: String?): PreviaScreen? {
+            if (name.isNullOrBlank()) return null
+            return entries.firstOrNull { it.name == name }
+        }
+    }
 }
 
 data class DiceOutcome(

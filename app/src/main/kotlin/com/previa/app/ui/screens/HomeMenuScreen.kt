@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.data.PreviaScreen
+import com.previa.app.multiplayer.RoomState
 import com.previa.app.ui.components.PreviaGlassCard
 import com.previa.app.ui.theme.PreviaColors
 import com.previa.app.ui.theme.PreviaTheme
@@ -122,6 +124,7 @@ private val MENU_ITEMS = listOf(
 @Composable
 fun HomeMenuScreen(
     onOpenGame: (PreviaScreen) -> Unit,
+    roomState: RoomState = RoomState(),
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -182,6 +185,80 @@ fun HomeMenuScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = PreviaTheme.colors.textSecondary
             )
+        }
+
+        // Acceso rápido a Salas Multiplayer (QR + Wi-Fi)
+        PreviaGlassCard(
+            onClick = { onOpenGame(PreviaScreen.MultiplayerLobby) },
+            shape = RoundedCornerShape(20.dp),
+            borderColor = PreviaTheme.colors.accent.copy(alpha = if (roomState.isActive) 0.65f else 0.35f),
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(PreviaColors.Cyan, PreviaColors.Indigo))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = "Salas Multiplayer",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (roomState.isActive) "SALA ACTIVA · ${roomState.roomCode}" else "QR · WI-FI LOCAL",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 0.4.sp
+                        ),
+                        color = PreviaTheme.colors.accentContent
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (roomState.isActive) "Volver al Lobby (${roomState.players.size})" else "Salas Multiplayer",
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
+                        color = PreviaTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (roomState.isActive) {
+                            if (roomState.isOwner) "Eres anfitrión · Gestiona turnos y lanza juegos"
+                            else "Conectado a la sala de tus amigos"
+                        } else {
+                            "Crea una sala o escanea el QR para jugar sincronizados."
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                        color = PreviaTheme.colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(PreviaTheme.colors.buttonSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = PreviaTheme.colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
         // Encabezado de lista

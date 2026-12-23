@@ -6,6 +6,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -37,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +68,7 @@ import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
 import com.previa.app.gl.BabylonDiceLoader
+import com.previa.app.multiplayer.RoomManager
 import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
@@ -72,6 +76,7 @@ import com.previa.app.ui.screens.DiceGameScreen
 import com.previa.app.ui.screens.GuessWhoScreen
 import com.previa.app.ui.screens.HomeMenuScreen
 import com.previa.app.ui.screens.KingsCupScreen
+import com.previa.app.ui.screens.MultiplayerLobbyScreen
 import com.previa.app.ui.screens.NeverHaveIEverScreen
 import com.previa.app.ui.screens.RulesManagementScreen
 import com.previa.app.ui.screens.SettingsScreen
@@ -128,7 +133,11 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            CompositionLocalProvider(LocalContext provides localizedContext) {
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalOnBackPressedDispatcherOwner provides this@MainActivity
+            ) {
                 PreviaAppTheme(settings = settings) {
                     PreviaRootApp(
                         settings = settings,
@@ -179,6 +188,26 @@ private fun PreviaRootApp(
     var diceAppearance by remember { mutableStateOf(DiceAppearanceRepository.load(context)) }
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
 
+    val roomState by RoomManager.state.collectAsState()
+    var wasRoomActive by remember { mutableStateOf(false) }
+    var lastSyncedRoomScreen by remember { mutableStateOf<PreviaScreen?>(null) }
+
+    // Sincronizar la pantalla activa solo cuando entra a la sala o cambia realmente el activeScreen remoto,
+    // sin pisar la navegación local al pulsar "← Juegos".
+    LaunchedEffect(roomState.isActive, roomState.activeScreen) {
+        if (roomState.isActive) {
+            if (!wasRoomActive || lastSyncedRoomScreen != roomState.activeScreen) {
+                wasRoomActive = true
+                lastSyncedRoomScreen = roomState.activeScreen
+                onGameFullscreenChanged(false)
+                currentScreen = roomState.activeScreen
+            }
+        } else {
+            wasRoomActive = false
+            lastSyncedRoomScreen = null
+        }
+    }
+
     // Pre-calentar en segundo plano solo lo necesario para el dado activo (sin bloquear la primera tirada)
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
@@ -189,6 +218,9 @@ private fun PreviaRootApp(
     fun persistRules(updated: DiceRulesState) {
         rulesState = updated
         DiceRulesRepository.saveRules(context, updated)
+        if (roomState.isActive && roomState.isOwner) {
+            RoomManager.updateDiceConfig(diceType, diceCount, updated)
+        }
     }
 
     val isDark = PreviaTheme.colors.isDarkTheme
@@ -209,7 +241,15 @@ private fun PreviaRootApp(
     val bgStop4 by animateColorAsState(targetStops[4], tween(500), label = "bg4")
 
     BackHandler(enabled = currentScreen != PreviaScreen.Menu && !showRulesScreen && !showSettingsScreen) {
-        currentScreen = PreviaScreen.Menu
+        if (roomState.isActive && currentScreen != PreviaScreen.MultiplayerLobby) {
+            if (roomState.isOwner) {
+                lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
+                RoomManager.returnToLobby()
+            }
+            currentScreen = PreviaScreen.MultiplayerLobby
+        } else {
+            currentScreen = PreviaScreen.Menu
+        }
     }
 
     Box(
@@ -262,7 +302,23 @@ private fun PreviaRootApp(
                     },
                     label = "screenTransition"
                 ) { screen ->
-                    if (screen == PreviaScreen.GuessWho) {
+                    if (screen == PreviaScreen.MultiplayerLobby) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            MultiplayerLobbyScreen(
+                                roomState = roomState,
+                                localDiceAppearance = diceAppearance,
+                                currentDiceType = diceType,
+                                diceCount = diceCount,
+                                rulesState = rulesState,
+                                onBack = { currentScreen = PreviaScreen.Menu },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else if (screen == PreviaScreen.GuessWho) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -275,8 +331,27 @@ private fun PreviaRootApp(
                                 onFullscreenChanged = onGameFullscreenChanged,
                                 onBack = {
                                     onGameFullscreenChanged(false)
-                                    currentScreen = PreviaScreen.Menu
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
+                                        RoomManager.returnToLobby()
+                                        currentScreen = PreviaScreen.MultiplayerLobby
+                                    } else if (roomState.isActive) {
+                                        currentScreen = PreviaScreen.MultiplayerLobby
+                                    } else {
+                                        currentScreen = PreviaScreen.Menu
+                                    }
                                 },
+                                onNavigateToGame = { target ->
+                                    onGameFullscreenChanged(false)
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        RoomManager.launchGame(target)
+                                    } else {
+                                        currentScreen = target
+                                    }
+                                },
+                                roomPlayers = roomState.players.map { it.name },
+                                isMultiplayer = roomState.isActive,
+                                isRoomOwner = roomState.isOwner,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -293,20 +368,42 @@ private fun PreviaRootApp(
                                 appearance = diceAppearance,
                                 rulesState = rulesState,
                                 recentCustomColors = settings.recentCustomColors,
+                                roomState = if (roomState.isActive) roomState else null,
+                                onRoomRollRequested = { RoomManager.requestDiceRoll() },
+                                onRoomStartTable = { RoomManager.startDiceTable() },
+                                onNavigateToGame = { target ->
+                                    onGameFullscreenChanged(false)
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        RoomManager.launchGame(target)
+                                    } else {
+                                        currentScreen = target
+                                    }
+                                },
                                 onDiceTypeChanged = { newType ->
                                     diceType = newType
                                     DiceRulesRepository.saveDiceType(context, newType)
                                     val newSides = newType.sides
-                                    if (rulesState.rules.any { it.face > newSides }) {
+                                    val finalRules = if (rulesState.rules.any { it.face > newSides }) {
                                         val adjusted = rulesState.rules.map { rule ->
                                             if (rule.face > newSides) rule.copy(face = newSides) else rule
                                         }
-                                        persistRules(rulesState.updateActiveRules(adjusted))
+                                        val updated = rulesState.updateActiveRules(adjusted)
+                                        rulesState = updated
+                                        DiceRulesRepository.saveRules(context, updated)
+                                        updated
+                                    } else {
+                                        rulesState
+                                    }
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        RoomManager.updateDiceConfig(newType, diceCount, finalRules)
                                     }
                                 },
                                 onCountChanged = { newCount ->
                                     diceCount = newCount
                                     DiceRulesRepository.saveCount(context, newCount)
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        RoomManager.updateDiceConfig(diceType, newCount, rulesState)
+                                    }
                                 },
                                 onIs3dModeChanged = { is3d ->
                                     diceIs3dMode = is3d
@@ -315,6 +412,9 @@ private fun PreviaRootApp(
                                 onAppearanceChanged = { updatedAppearance ->
                                     diceAppearance = updatedAppearance
                                     DiceAppearanceRepository.save(context, updatedAppearance)
+                                    if (roomState.isActive) {
+                                        RoomManager.updateMyDiceAppearance(updatedAppearance)
+                                    }
                                 },
                                 onRecentColorAdded = { hex ->
                                     onSettingsChanged(
@@ -330,7 +430,17 @@ private fun PreviaRootApp(
                                     persistRules(rulesState.copy(randomSingleRule = randomSingle))
                                 },
                                 onOpenRulesScreen = { showRulesScreen = true },
-                                onBack = { currentScreen = PreviaScreen.Menu },
+                                onBack = {
+                                    if (roomState.isActive && roomState.isOwner) {
+                                        lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
+                                        RoomManager.returnToLobby()
+                                        currentScreen = PreviaScreen.MultiplayerLobby
+                                    } else if (roomState.isActive) {
+                                        currentScreen = PreviaScreen.MultiplayerLobby
+                                    } else {
+                                        currentScreen = PreviaScreen.Menu
+                                    }
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.height(8.dp))
@@ -356,7 +466,8 @@ private fun PreviaRootApp(
                         ) {
                             when (screen) {
                                 PreviaScreen.Menu -> HomeMenuScreen(
-                                    onOpenGame = { currentScreen = it }
+                                    onOpenGame = { currentScreen = it },
+                                    roomState = roomState
                                 )
                                 PreviaScreen.NeverHaveIEver -> NeverHaveIEverScreen(
                                     onBack = { currentScreen = PreviaScreen.Menu }
@@ -370,7 +481,7 @@ private fun PreviaRootApp(
                                 PreviaScreen.KingsCup -> KingsCupScreen(
                                     onBack = { currentScreen = PreviaScreen.Menu }
                                 )
-                                PreviaScreen.Dice, PreviaScreen.GuessWho -> Unit
+                                PreviaScreen.MultiplayerLobby, PreviaScreen.Dice, PreviaScreen.GuessWho -> Unit
                             }
 
                             Spacer(Modifier.height(22.dp))
@@ -497,8 +608,12 @@ private fun PreviaRootApp(
                         DiceRulesRepository.RULE_COLORS[idx % DiceRulesRepository.RULE_COLORS.size].color
                     )
                     val iconId = DiceRulesRepository.RULE_ICONS[idx % DiceRulesRepository.RULE_ICONS.size].id
+                    val nextId = maxOf(
+                        System.currentTimeMillis(),
+                        (rulesState.rules.maxOfOrNull { it.id } ?: 0L) + 1L
+                    )
                     val created = CustomDiceRule(
-                        id = System.currentTimeMillis() + idx,
+                        id = nextId,
                         face = 1,
                         title = "",
                         description = "",
@@ -509,7 +624,11 @@ private fun PreviaRootApp(
                     created
                 },
                 onDuplicateRule = { source ->
-                    val copy = source.copy(id = System.currentTimeMillis())
+                    val nextId = maxOf(
+                        System.currentTimeMillis(),
+                        (rulesState.rules.maxOfOrNull { it.id } ?: 0L) + 1L
+                    )
+                    val copy = source.copy(id = nextId)
                     persistRules(rulesState.updateActiveRules(rulesState.rules + copy))
                     copy
                 },
