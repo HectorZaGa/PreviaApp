@@ -1,6 +1,7 @@
 package com.previa.app.multiplayer
 
 import android.content.Context
+import android.os.SystemClock
 import com.previa.app.data.CustomDiceRule
 import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceRulesState
@@ -10,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +31,13 @@ object RoomManager {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var hostStartJob: Job? = null
+    private var hostShuffleJob: Job? = null
     private var wifiTransport: WifiRoomTransport? = null
+
+    // Estado secreto de Adivina Quién mantenido únicamente en el host
+    private val hostGwSubmissions = mutableMapOf<String, String>()
+    private val hostGwBlocked = mutableMapOf<String, MutableSet<String>>()
+    private var hostGwTurnStartMs: Long = 0L
 
     fun loadSavedPlayerName(context: Context): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -216,6 +224,10 @@ object RoomManager {
     fun leaveRoom() {
         hostStartJob?.cancel()
         hostStartJob = null
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+        hostGwSubmissions.clear()
+        hostGwBlocked.clear()
         wifiTransport?.destroy()
         wifiTransport = null
         _state.value = RoomState()
@@ -257,10 +269,55 @@ object RoomManager {
     }
 
     fun launchGame(screen: PreviaScreen) {
+        launchGameInternal(screen = screen, pushReturnOrigin = null, preserveDiceState = false)
+    }
+
+    fun launchLinkedGame(target: PreviaScreen) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val origin = cur.activeScreen.takeIf {
+            it != PreviaScreen.Menu && it != PreviaScreen.MultiplayerLobby && it != target
+        }
+        launchGameInternal(screen = target, pushReturnOrigin = origin, preserveDiceState = false)
+    }
+
+    fun returnToPreviousGame() {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val target = cur.returnStack.lastOrNull()
+        if (target == null) {
+            returnToLobby()
+            return
+        }
+        val poppedStack = cur.returnStack.dropLast(1)
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+        _state.update { st ->
+            st.copy(
+                activeScreen = target,
+                returnStack = poppedStack,
+                diceState = if (target == PreviaScreen.Dice) {
+                    st.diceState.copy(showRosterFirst = false)
+                } else {
+                    st.diceState
+                }
+            )
+        }
+        broadcastCurrentState()
+    }
+
+    private fun launchGameInternal(
+        screen: PreviaScreen,
+        pushReturnOrigin: PreviaScreen?,
+        preserveDiceState: Boolean
+    ) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
 
-        val updatedDice = if (screen == PreviaScreen.Dice) {
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+
+        val updatedDice = if (screen == PreviaScreen.Dice && !preserveDiceState) {
             val initVals = if (cur.diceState.diceType.isPercentilePair) listOf(0, 0, 0)
             else List(3) { cur.diceState.diceType.sides }
             cur.diceState.copy(
@@ -277,10 +334,30 @@ object RoomManager {
             cur.diceState
         }
 
+        val updatedGuessWho = if (screen == PreviaScreen.GuessWho) {
+            hostGwSubmissions.clear()
+            hostGwBlocked.clear()
+            RoomGuessWhoState(
+                phase = RoomGuessWhoPhase.SETUP,
+                config = cur.guessWhoState.config
+            )
+        } else {
+            cur.guessWhoState
+        }
+
+        val nextReturnStack = if (pushReturnOrigin != null) {
+            if (cur.returnStack.lastOrNull() == pushReturnOrigin) cur.returnStack
+            else cur.returnStack + pushReturnOrigin
+        } else {
+            emptyList()
+        }
+
         _state.update {
             it.copy(
                 activeScreen = screen,
-                diceState = updatedDice
+                returnStack = nextReturnStack,
+                diceState = updatedDice,
+                guessWhoState = updatedGuessWho
             )
         }
         broadcastCurrentState()
@@ -289,7 +366,14 @@ object RoomManager {
     fun returnToLobby() {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
-        _state.update { it.copy(activeScreen = PreviaScreen.MultiplayerLobby) }
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+        _state.update {
+            it.copy(
+                activeScreen = PreviaScreen.MultiplayerLobby,
+                returnStack = emptyList()
+            )
+        }
         broadcastCurrentState()
     }
 
@@ -367,6 +451,168 @@ object RoomManager {
         }
     }
 
+    // --- Adivina Quién Multiplayer ---
+
+    fun updateGuessWhoConfig(config: RoomGuessWhoConfig) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        _state.update { st ->
+            st.copy(guessWhoState = st.guessWhoState.copy(config = config))
+        }
+        broadcastCurrentState()
+    }
+
+    fun openGuessWhoSubmissions() {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+        hostGwSubmissions.clear()
+        hostGwBlocked.clear()
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    phase = RoomGuessWhoPhase.SUBMIT_AND_READY,
+                    submittedPlayerIds = emptySet(),
+                    readyPlayerIds = emptySet(),
+                    assignments = emptyList(),
+                    currentTurnIndex = 0,
+                    pendingOutcomeGuessed = null,
+                    pendingOutcomeText = null,
+                    pendingOutcomePrompt = "",
+                    localSubmitError = null
+                )
+            )
+        }
+        broadcastCurrentState()
+    }
+
+    fun clearGuessWhoLocalError() {
+        _state.update { st ->
+            st.copy(guessWhoState = st.guessWhoState.copy(localSubmitError = null))
+        }
+    }
+
+    fun submitGuessWhoPrompt(prompt: String) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) {
+            _state.update { st ->
+                st.copy(guessWhoState = st.guessWhoState.copy(localSubmitError = "Escribe una palabra o personaje antes de enviar."))
+            }
+            return
+        }
+        if (cur.isOwner) {
+            handleHostGuessWhoSubmit(cur.localPlayerId, trimmed)
+        } else {
+            clearGuessWhoLocalError()
+            wifiTransport?.sendToHost(
+                JSONObject().apply {
+                    put("type", "GW_SUBMIT_PROMPT")
+                    put("prompt", trimmed)
+                }
+            )
+        }
+    }
+
+    fun toggleGuessWhoReady(ready: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        if (cur.isOwner) {
+            handleHostGuessWhoReady(cur.localPlayerId, ready)
+        } else {
+            wifiTransport?.sendToHost(
+                JSONObject().apply {
+                    put("type", "GW_TOGGLE_READY")
+                    put("ready", ready)
+                }
+            )
+        }
+    }
+
+    fun startGuessWhoShuffle() {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        val playerIds = cur.players.map { it.id }.toSet()
+        if (cur.players.size < 2) return
+        if (!playerIds.all { it in gw.submittedPlayerIds && it in gw.readyPlayerIds }) return
+        runAuthoritativeGuessWhoShuffle(allowSelfOverride = gw.config.allowSelfOnConflict)
+    }
+
+    fun enableSelfOnConflictAndReshuffle() {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    config = st.guessWhoState.config.copy(allowSelfOnConflict = true)
+                )
+            )
+        }
+        runAuthoritativeGuessWhoShuffle(allowSelfOverride = true)
+    }
+
+    fun revealGuessWhoTurn() {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val active = cur.guessWhoState.activeAssignment ?: return
+        if (!cur.isOwner && active.playerId != cur.localPlayerId) return
+        if (cur.isOwner) {
+            handleHostGuessWhoReveal(cur.localPlayerId)
+        } else {
+            wifiTransport?.sendToHost(JSONObject().apply { put("type", "GW_REVEAL_TURN") })
+        }
+    }
+
+    fun finishGuessWhoTurn(guessed: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val active = cur.guessWhoState.activeAssignment ?: return
+        if (!cur.isOwner && active.playerId != cur.localPlayerId) return
+        if (cur.isOwner) {
+            handleHostGuessWhoFinishTurn(cur.localPlayerId, guessed)
+        } else {
+            wifiTransport?.sendToHost(
+                JSONObject().apply {
+                    put("type", "GW_FINISH_TURN")
+                    put("guessed", guessed)
+                }
+            )
+        }
+    }
+
+    fun nextGuessWhoTurn() {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val active = cur.guessWhoState.activeAssignment
+        if (!cur.isOwner && active?.playerId != cur.localPlayerId) return
+        if (cur.isOwner) {
+            handleHostGuessWhoNextTurn(cur.localPlayerId)
+        } else {
+            wifiTransport?.sendToHost(JSONObject().apply { put("type", "GW_NEXT_TURN") })
+        }
+    }
+
+    fun restartGuessWhoNewRound(backToSetup: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        hostShuffleJob?.cancel()
+        hostShuffleJob = null
+        hostGwSubmissions.clear()
+        hostGwBlocked.clear()
+        _state.update { st ->
+            st.copy(
+                guessWhoState = RoomGuessWhoState(
+                    phase = if (backToSetup) RoomGuessWhoPhase.SETUP else RoomGuessWhoPhase.SUBMIT_AND_READY,
+                    config = st.guessWhoState.config
+                )
+            )
+        }
+        broadcastCurrentState()
+    }
+
     // --- Lógica interna del Host ---
 
     private fun handleHostIncomingMessage(clientId: String, msg: JSONObject) {
@@ -429,18 +675,343 @@ object RoomManager {
             "ROLL_REQUEST" -> {
                 performAuthoritativeDiceRoll(clientId)
             }
+
+            "GW_SUBMIT_PROMPT" -> {
+                handleHostGuessWhoSubmit(clientId, msg.optString("prompt", ""))
+            }
+
+            "GW_TOGGLE_READY" -> {
+                handleHostGuessWhoReady(clientId, msg.optBoolean("ready", false))
+            }
+
+            "GW_REVEAL_TURN" -> {
+                handleHostGuessWhoReveal(clientId)
+            }
+
+            "GW_FINISH_TURN" -> {
+                handleHostGuessWhoFinishTurn(clientId, msg.optBoolean("guessed", false))
+            }
+
+            "GW_NEXT_TURN" -> {
+                handleHostGuessWhoNextTurn(clientId)
+            }
         }
+    }
+
+    private fun normalizeGwKey(value: String): String =
+        value.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun sendGwSubmitError(playerId: String, message: String) {
+        val cur = _state.value
+        if (playerId == cur.localPlayerId) {
+            _state.update { st ->
+                st.copy(guessWhoState = st.guessWhoState.copy(localSubmitError = message))
+            }
+        } else {
+            wifiTransport?.sendToClient(
+                playerId,
+                JSONObject().apply {
+                    put("type", "GW_SUBMIT_ERROR")
+                    put("message", message)
+                }
+            )
+        }
+    }
+
+    private fun handleHostGuessWhoSubmit(playerId: String, rawPrompt: String) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        if (gw.phase != RoomGuessWhoPhase.SUBMIT_AND_READY) return
+
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isEmpty()) {
+            sendGwSubmitError(playerId, "Escribe una palabra o personaje antes de enviar.")
+            return
+        }
+
+        val key = normalizeGwKey(trimmed)
+        if (!gw.config.allowDuplicates) {
+            val dupByOther = hostGwSubmissions.any { (otherId, otherPrompt) ->
+                otherId != playerId && normalizeGwKey(otherPrompt) == key
+            }
+            if (dupByOther) {
+                if (cur.players.size > 3) {
+                    hostGwBlocked.getOrPut(playerId) { mutableSetOf() }.add(key)
+                }
+                sendGwSubmitError(playerId, "Esa opción ya fue escrita por otro jugador. Elige otra.")
+                return
+            }
+        }
+
+        hostGwSubmissions[playerId] = trimmed
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    submittedPlayerIds = st.guessWhoState.submittedPlayerIds + playerId,
+                    readyPlayerIds = st.guessWhoState.readyPlayerIds - playerId,
+                    localSubmitError = if (playerId == st.localPlayerId) null else st.guessWhoState.localSubmitError
+                )
+            )
+        }
+        broadcastCurrentState()
+    }
+
+    private fun handleHostGuessWhoReady(playerId: String, ready: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        if (gw.phase != RoomGuessWhoPhase.SUBMIT_AND_READY) return
+        if (ready && playerId !in gw.submittedPlayerIds) return
+
+        _state.update { st ->
+            val nextReady = if (ready) {
+                st.guessWhoState.readyPlayerIds + playerId
+            } else {
+                st.guessWhoState.readyPlayerIds - playerId
+            }
+            st.copy(guessWhoState = st.guessWhoState.copy(readyPlayerIds = nextReady))
+        }
+        broadcastCurrentState()
+    }
+
+    private fun runAuthoritativeGuessWhoShuffle(allowSelfOverride: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+
+        val entries = cur.players.mapNotNull { p ->
+            val prompt = hostGwSubmissions[p.id]?.trim().orEmpty()
+            if (prompt.isNotEmpty()) Triple(p.id, p.name, prompt) else null
+        }
+        val n = entries.size
+        if (n < 2) return
+
+        val authoredByPlayer = HashMap<String, MutableSet<String>>()
+        for ((pid, _, prompt) in entries) {
+            authoredByPlayer.getOrPut(pid) { HashSet() }.add(normalizeGwKey(prompt))
+        }
+
+        fun forbiddenFor(pid: String): Set<String> =
+            authoredByPlayer[pid].orEmpty() + hostGwBlocked[pid].orEmpty()
+
+        val indices = (0 until n).toList()
+        val chosen = IntArray(n) { -1 }
+
+        fun backtrack(pos: Int, used: BooleanArray, order: List<Int>): Boolean {
+            if (pos == n) return true
+            val receiverIdx = order[pos]
+            val receiverId = entries[receiverIdx].first
+            val forbidden = forbiddenFor(receiverId)
+            for (candIdx in indices.shuffled()) {
+                if (used[candIdx]) continue
+                if (normalizeGwKey(entries[candIdx].third) in forbidden) continue
+                used[candIdx] = true
+                chosen[receiverIdx] = candIdx
+                if (backtrack(pos + 1, used, order)) return true
+                used[candIdx] = false
+                chosen[receiverIdx] = -1
+            }
+            return false
+        }
+
+        val solved = backtrack(0, BooleanArray(n), indices.shuffled())
+        val assignments: List<RoomGuessWhoAssignment>? = if (solved) {
+            indices.shuffled().map { receiverIdx ->
+                val card = entries[chosen[receiverIdx]]
+                RoomGuessWhoAssignment(
+                    playerId = entries[receiverIdx].first,
+                    playerName = entries[receiverIdx].second,
+                    assignedPrompt = card.third,
+                    writtenByName = card.second
+                )
+            }
+        } else if (allowSelfOverride) {
+            val shuffledCards = entries.shuffled()
+            entries.shuffled().mapIndexed { i, receiver ->
+                val card = shuffledCards[i]
+                RoomGuessWhoAssignment(
+                    playerId = receiver.first,
+                    playerName = receiver.second,
+                    assignedPrompt = card.third,
+                    writtenByName = card.second
+                )
+            }
+        } else {
+            null
+        }
+
+        if (assignments == null) {
+            _state.update { st ->
+                st.copy(
+                    guessWhoState = st.guessWhoState.copy(
+                        phase = RoomGuessWhoPhase.IMPOSSIBLE,
+                        assignments = emptyList()
+                    )
+                )
+            }
+            broadcastCurrentState()
+            return
+        }
+
+        val nextNonce = cur.guessWhoState.shuffleNonce + 1
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    phase = RoomGuessWhoPhase.SHUFFLING,
+                    assignments = assignments,
+                    currentTurnIndex = 0,
+                    pendingOutcomeGuessed = null,
+                    pendingOutcomeText = null,
+                    pendingOutcomePrompt = "",
+                    shuffleNonce = nextNonce,
+                    localSubmitError = null
+                )
+            )
+        }
+        broadcastCurrentState()
+
+        hostShuffleJob?.cancel()
+        hostShuffleJob = ioScope.launch {
+            delay(1650L)
+            val latest = _state.value
+            if (latest.isActive && latest.isOwner &&
+                latest.guessWhoState.phase == RoomGuessWhoPhase.SHUFFLING &&
+                latest.guessWhoState.shuffleNonce == nextNonce
+            ) {
+                _state.update { st ->
+                    st.copy(
+                        guessWhoState = st.guessWhoState.copy(
+                            phase = RoomGuessWhoPhase.TURN_READY
+                        )
+                    )
+                }
+                broadcastCurrentState()
+            }
+        }
+    }
+
+    private fun handleHostGuessWhoReveal(requesterId: String) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        if (gw.phase != RoomGuessWhoPhase.TURN_READY) return
+        val active = gw.activeAssignment ?: return
+        if (requesterId != cur.localPlayerId && requesterId != active.playerId) return
+
+        hostGwTurnStartMs = SystemClock.elapsedRealtime()
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    phase = RoomGuessWhoPhase.TURN_ACTIVE,
+                    turnStartedElapsedMs = System.currentTimeMillis()
+                )
+            )
+        }
+        broadcastCurrentState()
+    }
+
+    private fun handleHostGuessWhoFinishTurn(requesterId: String, guessed: Boolean) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        if (gw.phase != RoomGuessWhoPhase.TURN_ACTIVE && gw.phase != RoomGuessWhoPhase.TURN_READY) return
+        val active = gw.activeAssignment ?: return
+        if (requesterId != cur.localPlayerId && requesterId != active.playerId) return
+
+        val elapsed = if (hostGwTurnStartMs > 0L) {
+            (SystemClock.elapsedRealtime() - hostGwTurnStartMs).coerceAtLeast(0L)
+        } else null
+
+        val pool = if (guessed) {
+            if (gw.config.useRewards) gw.config.rewards else emptyList()
+        } else {
+            if (gw.config.usePenalties) gw.config.penalties else emptyList()
+        }.map { it.trim() }.filter { it.isNotEmpty() }
+
+        val outcomeText = if (pool.isNotEmpty()) pool[Random.nextInt(pool.size)] else null
+
+        val updatedAssignments = gw.assignments.mapIndexed { idx, item ->
+            if (idx == gw.currentTurnIndex) {
+                item.copy(
+                    guessed = guessed,
+                    elapsedMs = if (guessed) elapsed else null,
+                    rewardOrPenalty = outcomeText
+                )
+            } else item
+        }
+
+        val nextGw = if (outcomeText == null) {
+            val nextIdx = gw.currentTurnIndex + 1
+            if (nextIdx < updatedAssignments.size) {
+                gw.copy(
+                    phase = RoomGuessWhoPhase.TURN_READY,
+                    assignments = updatedAssignments,
+                    currentTurnIndex = nextIdx,
+                    pendingOutcomeGuessed = null,
+                    pendingOutcomeText = null,
+                    pendingOutcomePrompt = ""
+                )
+            } else {
+                gw.copy(
+                    phase = RoomGuessWhoPhase.SUMMARY,
+                    assignments = updatedAssignments,
+                    pendingOutcomeGuessed = null,
+                    pendingOutcomeText = null,
+                    pendingOutcomePrompt = ""
+                )
+            }
+        } else {
+            gw.copy(
+                phase = RoomGuessWhoPhase.OUTCOME,
+                assignments = updatedAssignments,
+                pendingOutcomeGuessed = guessed,
+                pendingOutcomeText = outcomeText,
+                pendingOutcomePrompt = active.assignedPrompt
+            )
+        }
+
+        _state.update { st -> st.copy(guessWhoState = nextGw) }
+        broadcastCurrentState()
+    }
+
+    private fun handleHostGuessWhoNextTurn(requesterId: String) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val gw = cur.guessWhoState
+        if (gw.phase != RoomGuessWhoPhase.OUTCOME) return
+        val active = gw.activeAssignment
+        if (requesterId != cur.localPlayerId && requesterId != active?.playerId) return
+
+        val nextIdx = gw.currentTurnIndex + 1
+        _state.update { st ->
+            st.copy(
+                guessWhoState = st.guessWhoState.copy(
+                    phase = if (nextIdx < gw.assignments.size) RoomGuessWhoPhase.TURN_READY else RoomGuessWhoPhase.SUMMARY,
+                    currentTurnIndex = if (nextIdx < gw.assignments.size) nextIdx else gw.currentTurnIndex,
+                    pendingOutcomeGuessed = null,
+                    pendingOutcomeText = null,
+                    pendingOutcomePrompt = ""
+                )
+            )
+        }
+        broadcastCurrentState()
     }
 
     private fun handleClientLeft(clientId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
+        hostGwSubmissions.remove(clientId)
+        hostGwBlocked.remove(clientId)
         val remaining = cur.players.filterNot { it.id == clientId }
         val nextTurn = if (remaining.isEmpty()) 0 else cur.diceState.turnIndex.mod(remaining.size)
         _state.update { st ->
             st.copy(
                 players = remaining,
-                diceState = st.diceState.copy(turnIndex = nextTurn)
+                diceState = st.diceState.copy(turnIndex = nextTurn),
+                guessWhoState = st.guessWhoState.copy(
+                    submittedPlayerIds = st.guessWhoState.submittedPlayerIds - clientId,
+                    readyPlayerIds = st.guessWhoState.readyPlayerIds - clientId
+                )
             )
         }
         broadcastCurrentState()
@@ -524,6 +1095,13 @@ object RoomManager {
 
             "STATE" -> {
                 _state.update { cur -> RoomJsonCodec.applySnapshotToState(cur, msg) }
+            }
+
+            "GW_SUBMIT_ERROR" -> {
+                val err = msg.optString("message", "No se pudo enviar tu palabra.")
+                _state.update { cur ->
+                    cur.copy(guessWhoState = cur.guessWhoState.copy(localSubmitError = err))
+                }
             }
 
             "KICK" -> {

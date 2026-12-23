@@ -494,10 +494,12 @@ private class DiceGLRenderer(private val context: Context) {
         val dFlipXLoc = GLES20.glGetUniformLocation(dieProgram, "uNormalFlipX")
         val dFlipYLoc = GLES20.glGetUniformLocation(dieProgram, "uNormalFlipY")
         val dMarbleLoc = GLES20.glGetUniformLocation(dieProgram, "uIsMarbled")
+        val dContrastLoc = GLES20.glGetUniformLocation(dieProgram, "uContrastMode")
 
         GLES20.glUniform1f(dBumpLoc, bumpStrength)
         GLES20.glUniform1f(dFlipXLoc, normalFlipX)
         GLES20.glUniform1f(dFlipYLoc, normalFlipY)
+        GLES20.glUniform1f(dContrastLoc, if (appearance.contrastMode) 1.0f else 0.0f)
 
         val stride = 12 * 4
 
@@ -665,6 +667,7 @@ private class DiceGLRenderer(private val context: Context) {
             uniform float uNormalFlipX;
             uniform float uNormalFlipY;
             uniform float uIsMarbled;
+            uniform float uContrastMode;
             varying vec3 vNormal;
             varying vec3 vTangent;
             varying vec3 vBitangent;
@@ -715,8 +718,15 @@ private class DiceGLRenderer(private val context: Context) {
                 float cavityAO = (1.0 - smoothstep(0.14, 0.62, slope) * 0.22) * (1.0 - (1.0 - height) * 0.08);
 
                 vec4 texColor = texture2D(uDiffuseTex, pUv);
-                vec3 ambientTerm = mix(vec3(0.28), vec3(0.44), hemi);
-                vec3 lit = texColor.rgb * cavityAO * (ambientTerm + 0.65 * diff1 + diff2) + vec3(pearlSpec + crispSpec + rim);
+                float topFocus = smoothstep(0.62, 0.96, clamp(vWorldNormal.y, 0.0, 1.0));
+                vec3 ambientNormal = mix(vec3(0.28), vec3(0.44), hemi);
+                vec3 ambientContrast = mix(vec3(0.11), vec3(0.35), hemi);
+                vec3 ambientTerm = mix(ambientNormal, ambientContrast, uContrastMode);
+                vec3 faceEmphasis = mix(vec3(1.0), mix(vec3(0.54), vec3(1.18), topFocus), uContrastMode);
+                float diff1Weight = mix(0.65, 0.78, uContrastMode);
+                float diff2Weight = mix(1.0, 0.42, uContrastMode);
+                float specScale = mix(1.0, 0.65 + 0.55 * topFocus, uContrastMode);
+                vec3 lit = texColor.rgb * cavityAO * faceEmphasis * (ambientTerm + diff1Weight * diff1 + diff2 * diff2Weight) + vec3(pearlSpec + crispSpec + rim) * specScale;
                 gl_FragColor = vec4(lit, texColor.a);
             }
         """

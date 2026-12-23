@@ -79,6 +79,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -402,6 +403,7 @@ fun RulesManagementScreen(
                                 val isExpanded = expandedRuleId == rule.id
                                 CollapsibleRuleCard(
                                     rule = rule,
+                                    currentSides = currentSides,
                                     expanded = isExpanded,
                                     onExpand = { expandedRuleId = rule.id },
                                     onConfirm = { updated ->
@@ -686,6 +688,7 @@ private fun ImportRulesDialog(
 @Composable
 private fun CollapsibleRuleCard(
     rule: CustomDiceRule,
+    currentSides: Int,
     expanded: Boolean,
     onExpand: () -> Unit,
     onConfirm: (CustomDiceRule) -> Unit,
@@ -699,6 +702,7 @@ private fun CollapsibleRuleCard(
     val accentColor = DiceRulesRepository.parseColor(rule.colorHex)
     val iconVector = DiceRulesRepository.iconFor(rule.iconId)
     val displayTitle = rule.title.ifBlank { "Regla de Cara ${rule.face}" }
+    val isOutOfRange = rule.face > currentSides
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = accentColor,
@@ -720,7 +724,9 @@ private fun CollapsibleRuleCard(
         if (!expanded) {
             // Vista comprimida: icono editar azul SIN contenedor
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isOutOfRange) 0.62f else 1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -739,11 +745,30 @@ private fun CollapsibleRuleCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "CARA ${rule.face}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = accentColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "CARA ${rule.face}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = accentColor
+                        )
+                        if (isOutOfRange) {
+                            Text(
+                                text = "Fuera de d$currentSides",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.sp
+                                ),
+                                color = PreviaTheme.colors.textMuted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(PreviaTheme.colors.buttonSurface)
+                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.bodyMedium.copy(

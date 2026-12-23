@@ -49,6 +49,7 @@ import com.previa.app.ui.theme.PreviaColors
 @Composable
 fun NeverHaveIEverScreen(
     onBack: () -> Unit,
+    backLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -63,7 +64,7 @@ fun NeverHaveIEverScreen(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        PreviaGameTopBar(onBack = onBack) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))

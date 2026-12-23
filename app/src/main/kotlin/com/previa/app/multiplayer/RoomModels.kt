@@ -24,6 +24,63 @@ enum class RoomTransportType(val id: String, val label: String) {
     }
 }
 
+enum class RoomGuessWhoPhase {
+    SETUP,
+    SUBMIT_AND_READY,
+    SHUFFLING,
+    TURN_READY,
+    TURN_ACTIVE,
+    OUTCOME,
+    IMPOSSIBLE,
+    SUMMARY;
+
+    companion object {
+        fun fromNameOrDefault(name: String?): RoomGuessWhoPhase =
+            entries.firstOrNull { it.name == name } ?: SETUP
+    }
+}
+
+data class RoomGuessWhoConfig(
+    val useCategory: Boolean = false,
+    val categoryText: String = "Famosos",
+    val useTimer: Boolean = true,
+    val timerSeconds: Int = 60,
+    val allowDuplicates: Boolean = false,
+    val allowSelfOnConflict: Boolean = false,
+    val usePenalties: Boolean = true,
+    val penalties: List<String> = emptyList(),
+    val useRewards: Boolean = false,
+    val rewards: List<String> = emptyList()
+)
+
+data class RoomGuessWhoAssignment(
+    val playerId: String,
+    val playerName: String,
+    val assignedPrompt: String,
+    val writtenByName: String,
+    val guessed: Boolean? = null,
+    val elapsedMs: Long? = null,
+    val rewardOrPenalty: String? = null
+)
+
+data class RoomGuessWhoState(
+    val phase: RoomGuessWhoPhase = RoomGuessWhoPhase.SETUP,
+    val config: RoomGuessWhoConfig = RoomGuessWhoConfig(),
+    val submittedPlayerIds: Set<String> = emptySet(),
+    val readyPlayerIds: Set<String> = emptySet(),
+    val assignments: List<RoomGuessWhoAssignment> = emptyList(),
+    val currentTurnIndex: Int = 0,
+    val turnStartedElapsedMs: Long = 0L,
+    val pendingOutcomeGuessed: Boolean? = null,
+    val pendingOutcomeText: String? = null,
+    val pendingOutcomePrompt: String = "",
+    val shuffleNonce: Int = 0,
+    val localSubmitError: String? = null
+) {
+    val activeAssignment: RoomGuessWhoAssignment?
+        get() = assignments.getOrNull(currentTurnIndex)
+}
+
 data class RoomPlayer(
     val id: String,
     val name: String,
@@ -58,7 +115,9 @@ data class RoomState(
     val localPlayerName: String = "",
     val players: List<RoomPlayer> = emptyList(),
     val activeScreen: PreviaScreen = PreviaScreen.MultiplayerLobby,
+    val returnStack: List<PreviaScreen> = emptyList(),
     val diceState: RoomDiceState = RoomDiceState(),
+    val guessWhoState: RoomGuessWhoState = RoomGuessWhoState(),
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
@@ -70,6 +129,9 @@ data class RoomState(
 
     val localPlayer: RoomPlayer?
         get() = players.firstOrNull { it.id == localPlayerId }
+
+    val returnTarget: PreviaScreen?
+        get() = returnStack.lastOrNull()
 }
 
 data class QrJoinPayload(
@@ -92,6 +154,7 @@ object RoomJsonCodec {
         put("fontScale", a.fontScale.toDouble())
         put("floorDot", a.showFloorDot)
         put("floorBar", a.showFloorBar)
+        put("contrastMode", a.contrastMode)
         put("slots", JSONArray().apply {
             List(3) { i -> a.slotAt(i) }.forEach { slot ->
                 put(JSONObject().apply {
@@ -132,7 +195,8 @@ object RoomJsonCodec {
             fontWeight = obj.optInt("fontWeight", 700).coerceIn(200, 900),
             fontScale = obj.optDouble("fontScale", 1.0).toFloat().coerceIn(0.65f, 1.35f),
             showFloorDot = obj.optBoolean("floorDot", true),
-            showFloorBar = obj.optBoolean("floorBar", false)
+            showFloorBar = obj.optBoolean("floorBar", false),
+            contrastMode = obj.optBoolean("contrastMode", false)
         )
     }
 
@@ -191,6 +255,141 @@ object RoomJsonCodec {
         )
     }
 
+    fun encodeGuessWhoConfig(cfg: RoomGuessWhoConfig): JSONObject = JSONObject().apply {
+        put("useCategory", cfg.useCategory)
+        put("categoryText", cfg.categoryText)
+        put("useTimer", cfg.useTimer)
+        put("timerSeconds", cfg.timerSeconds)
+        put("allowDuplicates", cfg.allowDuplicates)
+        put("allowSelfOnConflict", cfg.allowSelfOnConflict)
+        put("usePenalties", cfg.usePenalties)
+        put("penalties", JSONArray().apply { cfg.penalties.forEach { put(it) } })
+        put("useRewards", cfg.useRewards)
+        put("rewards", JSONArray().apply { cfg.rewards.forEach { put(it) } })
+    }
+
+    fun decodeGuessWhoConfig(obj: JSONObject?): RoomGuessWhoConfig {
+        if (obj == null) return RoomGuessWhoConfig()
+        val penArr = obj.optJSONArray("penalties")
+        val penalties = buildList {
+            if (penArr != null) {
+                for (i in 0 until penArr.length()) {
+                    val s = penArr.optString(i, "")
+                    if (s.isNotBlank()) add(s)
+                }
+            }
+        }
+        val rewArr = obj.optJSONArray("rewards")
+        val rewards = buildList {
+            if (rewArr != null) {
+                for (i in 0 until rewArr.length()) {
+                    val s = rewArr.optString(i, "")
+                    if (s.isNotBlank()) add(s)
+                }
+            }
+        }
+        return RoomGuessWhoConfig(
+            useCategory = obj.optBoolean("useCategory", false),
+            categoryText = obj.optString("categoryText", "Famosos"),
+            useTimer = obj.optBoolean("useTimer", true),
+            timerSeconds = obj.optInt("timerSeconds", 60).coerceIn(10, 600),
+            allowDuplicates = obj.optBoolean("allowDuplicates", false),
+            allowSelfOnConflict = obj.optBoolean("allowSelfOnConflict", false),
+            usePenalties = obj.optBoolean("usePenalties", true),
+            penalties = penalties,
+            useRewards = obj.optBoolean("useRewards", false),
+            rewards = rewards
+        )
+    }
+
+    private fun encodeGuessWhoState(gw: RoomGuessWhoState): JSONObject = JSONObject().apply {
+        put("phase", gw.phase.name)
+        put("config", encodeGuessWhoConfig(gw.config))
+        put("submittedIds", JSONArray().apply { gw.submittedPlayerIds.forEach { put(it) } })
+        put("readyIds", JSONArray().apply { gw.readyPlayerIds.forEach { put(it) } })
+        put("assignments", JSONArray().apply {
+            gw.assignments.forEach { a ->
+                put(JSONObject().apply {
+                    put("playerId", a.playerId)
+                    put("playerName", a.playerName)
+                    put("assignedPrompt", a.assignedPrompt)
+                    put("writtenByName", a.writtenByName)
+                    if (a.guessed != null) put("guessed", a.guessed)
+                    if (a.elapsedMs != null) put("elapsedMs", a.elapsedMs)
+                    if (a.rewardOrPenalty != null) put("rewardOrPenalty", a.rewardOrPenalty)
+                })
+            }
+        })
+        put("currentTurnIndex", gw.currentTurnIndex)
+        put("turnStartedElapsedMs", gw.turnStartedElapsedMs)
+        if (gw.pendingOutcomeGuessed != null) put("pendingOutcomeGuessed", gw.pendingOutcomeGuessed)
+        if (gw.pendingOutcomeText != null) put("pendingOutcomeText", gw.pendingOutcomeText)
+        put("pendingOutcomePrompt", gw.pendingOutcomePrompt)
+        put("shuffleNonce", gw.shuffleNonce)
+    }
+
+    private fun decodeGuessWhoState(obj: JSONObject?, previousLocalError: String?): RoomGuessWhoState {
+        if (obj == null) return RoomGuessWhoState()
+        val subArr = obj.optJSONArray("submittedIds")
+        val submittedIds = buildSet {
+            if (subArr != null) {
+                for (i in 0 until subArr.length()) {
+                    val id = subArr.optString(i, "")
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }
+        val readyArr = obj.optJSONArray("readyIds")
+        val readyIds = buildSet {
+            if (readyArr != null) {
+                for (i in 0 until readyArr.length()) {
+                    val id = readyArr.optString(i, "")
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }
+        val asgArr = obj.optJSONArray("assignments")
+        val assignments = buildList {
+            if (asgArr != null) {
+                for (i in 0 until asgArr.length()) {
+                    val a = asgArr.optJSONObject(i) ?: continue
+                    add(
+                        RoomGuessWhoAssignment(
+                            playerId = a.optString("playerId", ""),
+                            playerName = a.optString("playerName", ""),
+                            assignedPrompt = a.optString("assignedPrompt", ""),
+                            writtenByName = a.optString("writtenByName", ""),
+                            guessed = if (a.has("guessed") && !a.isNull("guessed")) a.optBoolean("guessed") else null,
+                            elapsedMs = if (a.has("elapsedMs") && !a.isNull("elapsedMs")) a.optLong("elapsedMs") else null,
+                            rewardOrPenalty = if (a.has("rewardOrPenalty") && !a.isNull("rewardOrPenalty")) {
+                                a.optString("rewardOrPenalty").ifBlank { null }
+                            } else null
+                        )
+                    )
+                }
+            }
+        }
+        val phase = RoomGuessWhoPhase.fromNameOrDefault(obj.optString("phase"))
+        return RoomGuessWhoState(
+            phase = phase,
+            config = decodeGuessWhoConfig(obj.optJSONObject("config")),
+            submittedPlayerIds = submittedIds,
+            readyPlayerIds = readyIds,
+            assignments = assignments,
+            currentTurnIndex = obj.optInt("currentTurnIndex", 0),
+            turnStartedElapsedMs = obj.optLong("turnStartedElapsedMs", 0L),
+            pendingOutcomeGuessed = if (obj.has("pendingOutcomeGuessed") && !obj.isNull("pendingOutcomeGuessed")) {
+                obj.optBoolean("pendingOutcomeGuessed")
+            } else null,
+            pendingOutcomeText = if (obj.has("pendingOutcomeText") && !obj.isNull("pendingOutcomeText")) {
+                obj.optString("pendingOutcomeText").ifBlank { null }
+            } else null,
+            pendingOutcomePrompt = obj.optString("pendingOutcomePrompt", ""),
+            shuffleNonce = obj.optInt("shuffleNonce", 0),
+            localSubmitError = if (phase == RoomGuessWhoPhase.SUBMIT_AND_READY) previousLocalError else null
+        )
+    }
+
     fun encodePlayer(p: RoomPlayer): JSONObject = JSONObject().apply {
         put("id", p.id)
         put("name", p.name)
@@ -209,6 +408,9 @@ object RoomJsonCodec {
         put("type", "STATE")
         put("roomCode", state.roomCode)
         put("activeScreen", state.activeScreen.name)
+        put("returnStack", JSONArray().apply {
+            state.returnStack.forEach { put(it.name) }
+        })
         put("players", JSONArray().apply {
             state.players.forEach { put(encodePlayer(it)) }
         })
@@ -232,6 +434,7 @@ object RoomJsonCodec {
                 d.lastMatchedRules.forEach { put(encodeRule(it)) }
             })
         })
+        put("guessWho", encodeGuessWhoState(state.guessWhoState))
     }
 
     fun applySnapshotToState(current: RoomState, obj: JSONObject): RoomState {
@@ -246,6 +449,15 @@ object RoomJsonCodec {
         val screenName = obj.optString("activeScreen", PreviaScreen.MultiplayerLobby.name)
         val screen = runCatching { PreviaScreen.valueOf(screenName) }
             .getOrDefault(PreviaScreen.MultiplayerLobby)
+
+        val retArr = obj.optJSONArray("returnStack")
+        val returnStack = buildList {
+            if (retArr != null) {
+                for (i in 0 until retArr.length()) {
+                    PreviaScreen.fromNameOrNull(retArr.optString(i, ""))?.let { add(it) }
+                }
+            }
+        }
 
         val dObj = obj.optJSONObject("dice")
         val diceState = if (dObj != null) {
@@ -283,13 +495,20 @@ object RoomJsonCodec {
             current.diceState
         }
 
+        val gwState = decodeGuessWhoState(
+            obj = obj.optJSONObject("guessWho"),
+            previousLocalError = current.guessWhoState.localSubmitError
+        )
+
         return current.copy(
             isActive = true,
             isConnecting = false,
             roomCode = obj.optString("roomCode", current.roomCode),
             players = players,
             activeScreen = screen,
+            returnStack = returnStack,
             diceState = diceState,
+            guessWhoState = gwState,
             errorMessage = null
         )
     }

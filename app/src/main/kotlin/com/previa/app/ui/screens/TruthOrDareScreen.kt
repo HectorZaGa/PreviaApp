@@ -47,6 +47,7 @@ import kotlin.random.Random
 @Composable
 fun TruthOrDareScreen(
     onBack: () -> Unit,
+    backLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -60,7 +61,7 @@ fun TruthOrDareScreen(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        PreviaGameTopBar(onBack = onBack) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
             Text(
                 text = "¿Te niegas? = 1 Shot",
                 style = MaterialTheme.typography.labelSmall.copy(

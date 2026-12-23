@@ -201,6 +201,7 @@ fun PreviaHeader(
 fun PreviaGameTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    backLabel: String? = null,
     trailing: @Composable () -> Unit = {}
 ) {
     Row(
@@ -215,7 +216,7 @@ fun PreviaGameTopBar(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = stringResource(R.string.action_games),
+                text = backLabel ?: stringResource(R.string.action_games),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
             )
         }

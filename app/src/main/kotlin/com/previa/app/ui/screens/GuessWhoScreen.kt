@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -66,8 +67,10 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -110,6 +113,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.previa.app.audio.DiceSoundPlayer
 import com.previa.app.data.PreviaScreen
+import com.previa.app.multiplayer.RoomGuessWhoAssignment
+import com.previa.app.multiplayer.RoomGuessWhoConfig
+import com.previa.app.multiplayer.RoomGuessWhoPhase
+import com.previa.app.multiplayer.RoomManager
+import com.previa.app.multiplayer.RoomPlayer
+import com.previa.app.multiplayer.RoomState
 import com.previa.app.ui.components.PreviaGameTopBar
 import com.previa.app.ui.components.PreviaGlassCard
 import com.previa.app.ui.components.PreviaPrimaryButton
@@ -268,12 +277,30 @@ private fun buildFairAssignments(
 fun GuessWhoScreen(
     onFullscreenChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
+    backLabel: String? = null,
+    returnTarget: PreviaScreen? = null,
+    onReturnToOriginGame: () -> Unit = {},
     onNavigateToGame: (PreviaScreen) -> Unit = {},
+    roomState: RoomState? = null,
     roomPlayers: List<String> = emptyList(),
     isMultiplayer: Boolean = false,
     isRoomOwner: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    if (roomState != null && roomState.isActive) {
+        MultiplayerGuessWhoScreen(
+            roomState = roomState,
+            onFullscreenChanged = onFullscreenChanged,
+            onBack = onBack,
+            backLabel = backLabel,
+            returnTarget = returnTarget,
+            onReturnToOriginGame = onReturnToOriginGame,
+            onNavigateToGame = onNavigateToGame,
+            modifier = modifier
+        )
+        return
+    }
+
     val haptics = LocalHapticFeedback.current
 
     var phase by remember { mutableStateOf(GuessWhoPhase.SETUP) }
@@ -581,7 +608,7 @@ fun GuessWhoScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        PreviaGameTopBar(onBack = onBack) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -827,50 +854,7 @@ fun GuessWhoScreen(
                 }
 
                 GuessWhoPhase.SHUFFLING -> {
-                    PreviaGlassCard(
-                        shape = RoundedCornerShape(26.dp),
-                        contentPadding = PaddingValues(28.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(CircleShape)
-                                    .background(PreviaTheme.colors.accentSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shuffle,
-                                    contentDescription = null,
-                                    tint = PreviaTheme.colors.accentContent,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-                            Text(
-                                text = "Chocolateando turnos...",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = PreviaTheme.colors.textPrimary,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = shufflePreviewName.ifBlank { "..." },
-                                style = MaterialTheme.typography.displaySmall,
-                                color = PreviaTheme.colors.accentContent,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Mezclando opciones sin repetir y asegurando que a nadie le toque la suya.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PreviaTheme.colors.textMuted,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+                    GuessWhoShufflingStep(previewName = shufflePreviewName)
                 }
 
                 GuessWhoPhase.TURN_PASS -> {
@@ -893,6 +877,9 @@ fun GuessWhoScreen(
                         assignments = assignments,
                         impossibleDraw = impossibleDraw,
                         allowSelfOnConflict = allowSelfOnConflict,
+                        canControl = true,
+                        returnTarget = returnTarget,
+                        onReturnToOriginGame = onReturnToOriginGame,
                         onEnableFreeSwapAndRetry = {
                             allowSelfOnConflict = true
                             impossibleDraw = false
@@ -957,6 +944,8 @@ private fun GuessWhoSetupStep(
     onAddReward: () -> Unit,
     onRemoveReward: (Int) -> Unit,
     onAddLinkedRewardGame: (PreviaScreen) -> Unit,
+    nextButtonText: String = "SIGUIENTE: JUGADORES",
+    nextEnabled: Boolean = true,
     onNext: () -> Unit
 ) {
     val themeColors = PreviaTheme.colors
@@ -1361,9 +1350,10 @@ private fun GuessWhoSetupStep(
         )
 
         PreviaPrimaryButton(
-            text = "SIGUIENTE: JUGADORES",
+            text = nextButtonText,
             icon = Icons.AutoMirrored.Rounded.ArrowForward,
             gradientColors = listOf(PreviaColors.Indigo, PreviaColors.Purple, themeColors.accent),
+            enabled = nextEnabled,
             onClick = onNext
         )
     }
@@ -2855,6 +2845,9 @@ private fun GuessWhoSummaryStep(
     assignments: List<GuessWhoTurnAssignment>,
     impossibleDraw: Boolean,
     allowSelfOnConflict: Boolean,
+    canControl: Boolean = true,
+    returnTarget: PreviaScreen? = null,
+    onReturnToOriginGame: () -> Unit = {},
     onEnableFreeSwapAndRetry: () -> Unit,
     onPlayAgainSamePlayers: () -> Unit,
     onBackToSetup: () -> Unit
@@ -2903,36 +2896,46 @@ private fun GuessWhoSummaryStep(
                 }
             }
 
-            if (!allowSelfOnConflict) {
+            if (canControl) {
+                if (!allowSelfOnConflict) {
+                    PreviaPrimaryButton(
+                        text = "ACTIVAR INTERCAMBIO LIBRE Y REINTENTAR",
+                        icon = Icons.Rounded.Shuffle,
+                        gradientColors = listOf(PreviaColors.Amber, PreviaColors.Orange),
+                        onClick = onEnableFreeSwapAndRetry
+                    )
+                }
+
                 PreviaPrimaryButton(
-                    text = "ACTIVAR INTERCAMBIO LIBRE Y REINTENTAR",
-                    icon = Icons.Rounded.Shuffle,
-                    gradientColors = listOf(PreviaColors.Amber, PreviaColors.Orange),
-                    onClick = onEnableFreeSwapAndRetry
+                    text = "VOLVER A ESCRIBIR OPCIONES",
+                    icon = Icons.Rounded.Refresh,
+                    gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
+                    onClick = onPlayAgainSamePlayers
                 )
-            }
 
-            PreviaPrimaryButton(
-                text = "VOLVER A ESCRIBIR OPCIONES",
-                icon = Icons.Rounded.Refresh,
-                gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
-                onClick = onPlayAgainSamePlayers
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(themeColors.buttonSurface)
-                    .border(1.dp, themeColors.cardBorder, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onBackToSetup)
-                    .padding(vertical = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(themeColors.buttonSurface)
+                        .border(1.dp, themeColors.cardBorder, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onBackToSetup)
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Cambiar configuración",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = themeColors.textPrimary
+                    )
+                }
+            } else {
                 Text(
-                    text = "Cambiar configuración o jugadores",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = themeColors.textPrimary
+                    text = "Esperando al anfitrión para reintentar...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = themeColors.textMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -3071,27 +3074,1139 @@ private fun GuessWhoSummaryStep(
             }
         }
 
-        PreviaPrimaryButton(
-            text = "NUEVA RONDA (MISMOS JUGADORES)",
-            icon = Icons.Rounded.Refresh,
-            gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
-            onClick = onPlayAgainSamePlayers
+        if (returnTarget != null && canControl) {
+            PreviaPrimaryButton(
+                text = "VOLVER A ${returnTarget.displayName.uppercase()}",
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                gradientColors = listOf(PreviaColors.Cyan, PreviaColors.Blue),
+                onClick = onReturnToOriginGame
+            )
+        }
+
+        if (canControl) {
+            PreviaPrimaryButton(
+                text = "NUEVA RONDA (MISMOS JUGADORES)",
+                icon = Icons.Rounded.Refresh,
+                gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
+                onClick = onPlayAgainSamePlayers
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(themeColors.buttonSurface)
+                    .border(1.dp, themeColors.cardBorder, RoundedCornerShape(16.dp))
+                    .clickable(onClick = onBackToSetup)
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Cambiar configuración o jugadores",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = themeColors.textPrimary
+                )
+            }
+        } else {
+            PreviaGlassCard(
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Esperando a que el anfitrión decida el siguiente paso...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = themeColors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuessWhoShufflingStep(
+    previewName: String
+) {
+    PreviaGlassCard(
+        shape = RoundedCornerShape(26.dp),
+        contentPadding = PaddingValues(28.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(PreviaTheme.colors.accentSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = null,
+                    tint = PreviaTheme.colors.accentContent,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+            Text(
+                text = "Chocolateando turnos...",
+                style = MaterialTheme.typography.titleLarge,
+                color = PreviaTheme.colors.textPrimary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = previewName.ifBlank { "..." },
+                style = MaterialTheme.typography.displaySmall,
+                color = PreviaTheme.colors.accentContent,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Mezclando opciones sin repetir y asegurando que a nadie le toque la suya.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = PreviaTheme.colors.textMuted,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+// =================================================================================================
+// ADIVINA QUIÉN — MODO MULTIJUGADOR EN TIEMPO REAL
+// =================================================================================================
+
+@Composable
+private fun MultiplayerGuessWhoScreen(
+    roomState: RoomState,
+    onFullscreenChanged: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    backLabel: String?,
+    returnTarget: PreviaScreen?,
+    onReturnToOriginGame: () -> Unit,
+    onNavigateToGame: (PreviaScreen) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val gw = roomState.guessWhoState
+    val cfg = gw.config
+    val isOwner = roomState.isOwner
+    val activeTurn = gw.activeAssignment
+    val isMyTurn = activeTurn != null && activeTurn.playerId == roomState.localPlayerId
+
+    // Inputs locales para edición en Setup (solo Owner)
+    var customTimerInput by remember(cfg.timerSeconds) { mutableStateOf(cfg.timerSeconds.toString()) }
+    var newPenaltyInput by remember { mutableStateOf("") }
+    var penaltyError by remember { mutableStateOf<String?>(null) }
+    var newRewardInput by remember { mutableStateOf("") }
+    var rewardError by remember { mutableStateOf<String?>(null) }
+
+    // Input local para escribir personaje en SUBMIT_AND_READY
+    var myPromptText by remember(gw.phase) { mutableStateOf("") }
+    var editingMyPrompt by remember(gw.phase) { mutableStateOf(true) }
+
+    // Animación de chocolateo
+    var shufflePreviewName by remember { mutableStateOf("") }
+    LaunchedEffect(gw.phase, gw.shuffleNonce) {
+        if (gw.phase == RoomGuessWhoPhase.SHUFFLING) {
+            val names = roomState.players.map { it.name }.ifEmpty { listOf("...") }
+            repeat(16) { step ->
+                shufflePreviewName = names[step % names.size]
+                DiceSoundPlayer.playTick()
+                delay(75L + step * 6L)
+            }
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            DiceSoundPlayer.playResultChime(isCrit = true, isFumble = false)
+        }
+    }
+
+    // Cronómetro local sincronizado cuando entra a TURN_ACTIVE
+    var remainingMs by remember(gw.currentTurnIndex, cfg.timerSeconds) {
+        mutableLongStateOf(cfg.timerSeconds * 1000L)
+    }
+    var timeExpired by remember(gw.currentTurnIndex, gw.phase) { mutableStateOf(false) }
+
+    LaunchedEffect(gw.phase, gw.currentTurnIndex, gw.turnStartedElapsedMs, cfg.useTimer, cfg.timerSeconds) {
+        if (gw.phase == RoomGuessWhoPhase.TURN_ACTIVE && cfg.useTimer) {
+            val totalMs = cfg.timerSeconds * 1000L
+            remainingMs = totalMs
+            timeExpired = false
+            val startAt = SystemClock.elapsedRealtime()
+            var tenPctPlayed = false
+            var lastTenSecTick = 11
+            var lastCountdownStep = 4
+
+            while (remainingMs > 0L) {
+                delay(40L)
+                val elapsed = SystemClock.elapsedRealtime() - startAt
+                val next = (totalMs - elapsed).coerceAtLeast(0L)
+                remainingMs = next
+
+                if (isMyTurn) {
+                    val tenPctThresholdMs = (totalMs * 0.10f).toLong()
+                    val showTenPctEffect = tenPctThresholdMs >= 10_000L
+                    if (showTenPctEffect && !tenPctPlayed && next <= tenPctThresholdMs && next > 3000L) {
+                        tenPctPlayed = true
+                        DiceSoundPlayer.playTenPercentWarning()
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    val secCeil = ceil(next / 1000.0).toInt()
+                    if (next in 3001L..10_000L && secCeil in 4..10 && secCeil < lastTenSecTick) {
+                        lastTenSecTick = secCeil
+                        DiceSoundPlayer.playTenSecondTick(secCeil)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    if (next in 1L..3000L) {
+                        val step = when {
+                            next > 2000L -> 3
+                            next > 1000L -> 2
+                            else -> 1
+                        }
+                        if (step < lastCountdownStep) {
+                            lastCountdownStep = step
+                            DiceSoundPlayer.playCountdownBeat(step)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    }
+                }
+            }
+            timeExpired = true
+            if (isMyTurn) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                DiceSoundPlayer.playTimeUpHorn()
+            }
+        } else {
+            remainingMs = cfg.timerSeconds * 1000L
+            timeExpired = false
+        }
+    }
+
+    val isFullscreen = isMyTurn && (
+        gw.phase == RoomGuessWhoPhase.TURN_READY ||
+            gw.phase == RoomGuessWhoPhase.TURN_ACTIVE ||
+            gw.phase == RoomGuessWhoPhase.OUTCOME
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(themeColors.buttonSurface)
-                .border(1.dp, themeColors.cardBorder, RoundedCornerShape(16.dp))
-                .clickable(onClick = onBackToSetup)
-                .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center
+    LaunchedEffect(isFullscreen) {
+        onFullscreenChanged(isFullscreen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onFullscreenChanged(false) }
+    }
+
+    if (isFullscreen && activeTurn != null) {
+        if (gw.phase == RoomGuessWhoPhase.OUTCOME) {
+            OutcomeLandscapeOverlay(
+                playerName = activeTurn.playerName,
+                assignedPrompt = gw.pendingOutcomePrompt.ifBlank { activeTurn.assignedPrompt },
+                guessed = gw.pendingOutcomeGuessed == true,
+                outcomeText = gw.pendingOutcomeText,
+                canRedirectGame = isOwner,
+                isLastTurn = gw.currentTurnIndex + 1 >= gw.assignments.size,
+                onRedirectToGame = { target ->
+                    onFullscreenChanged(false)
+                    onNavigateToGame(target)
+                },
+                onNext = { RoomManager.nextGuessWhoTurn() }
+            )
+        } else {
+            ForeheadLandscapeOverlay(
+                playerName = activeTurn.playerName,
+                category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                prompt = activeTurn.assignedPrompt,
+                isRevealed = gw.phase == RoomGuessWhoPhase.TURN_ACTIVE,
+                useTimer = cfg.useTimer,
+                totalSeconds = cfg.timerSeconds,
+                remainingMs = remainingMs,
+                timeExpired = timeExpired,
+                onReveal = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    DiceSoundPlayer.playRevealCue()
+                    RoomManager.revealGuessWhoTurn()
+                },
+                onMarkGuessed = { RoomManager.finishGuessWhoTurn(true) },
+                onMarkFailed = { RoomManager.finishGuessWhoTurn(false) },
+                onClose = {
+                    if (isOwner) RoomManager.restartGuessWhoNewRound(backToSetup = true)
+                }
+            )
+        }
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(PreviaTheme.colors.accentSoft)
+                    .border(1.dp, PreviaTheme.colors.accentContent.copy(alpha = 0.3f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PersonSearch,
+                    contentDescription = null,
+                    tint = PreviaTheme.colors.accentContent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Sala ${roomState.roomCode}",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                    color = PreviaTheme.colors.accentContent
+                )
+            }
+        }
+
+        when (gw.phase) {
+            RoomGuessWhoPhase.SETUP -> {
+                if (isOwner) {
+                    if (roomState.players.size < 2) {
+                        PreviaGlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            borderColor = PreviaColors.Amber.copy(alpha = 0.55f),
+                            contentPadding = PaddingValues(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Se necesitan al menos 2 jugadores conectados en la sala para crear la partida (actualmente: ${roomState.players.size}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PreviaColors.Amber
+                            )
+                        }
+                    }
+                    GuessWhoSetupStep(
+                        useCategory = cfg.useCategory,
+                        categoryText = cfg.categoryText,
+                        useTimer = cfg.useTimer,
+                        timerSeconds = cfg.timerSeconds,
+                        customTimerInput = customTimerInput,
+                        allowDuplicates = cfg.allowDuplicates,
+                        allowSelfOnConflict = cfg.allowSelfOnConflict,
+                        usePenalties = cfg.usePenalties,
+                        penalties = cfg.penalties,
+                        newPenaltyInput = newPenaltyInput,
+                        penaltyError = penaltyError,
+                        useRewards = cfg.useRewards,
+                        rewards = cfg.rewards,
+                        newRewardInput = newRewardInput,
+                        rewardError = rewardError,
+                        onUseCategoryChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(useCategory = it)) },
+                        onCategoryChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(categoryText = it)) },
+                        onUseTimerChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(useTimer = it)) },
+                        onTimerSecondsChanged = { sec ->
+                            customTimerInput = sec.toString()
+                            RoomManager.updateGuessWhoConfig(cfg.copy(timerSeconds = sec))
+                        },
+                        onCustomTimerInputChanged = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            customTimerInput = digits
+                            val parsed = digits.toIntOrNull()
+                            if (parsed != null && parsed in 10..600) {
+                                RoomManager.updateGuessWhoConfig(cfg.copy(timerSeconds = parsed))
+                            }
+                        },
+                        onAllowDuplicatesChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(allowDuplicates = it)) },
+                        onAllowSelfOnConflictChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(allowSelfOnConflict = it)) },
+                        onUsePenaltiesChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(usePenalties = it)) },
+                        onNewPenaltyInputChanged = {
+                            newPenaltyInput = it
+                            penaltyError = null
+                        },
+                        onAddPenalty = {
+                            val trimmed = newPenaltyInput.trim()
+                            if (trimmed.isEmpty()) {
+                                penaltyError = "Escribe un castigo para agregar."
+                            } else {
+                                RoomManager.updateGuessWhoConfig(cfg.copy(penalties = cfg.penalties + trimmed))
+                                newPenaltyInput = ""
+                                penaltyError = null
+                            }
+                        },
+                        onRemovePenalty = { idx ->
+                            if (idx in cfg.penalties.indices) {
+                                RoomManager.updateGuessWhoConfig(
+                                    cfg.copy(penalties = cfg.penalties.filterIndexed { i, _ -> i != idx })
+                                )
+                            }
+                        },
+                        onAddLinkedPenaltyGame = { target ->
+                            val encoded = encodeLinkedGameEntry(target)
+                            if (encoded !in cfg.penalties) {
+                                RoomManager.updateGuessWhoConfig(cfg.copy(penalties = cfg.penalties + encoded))
+                            }
+                            penaltyError = null
+                        },
+                        onUseRewardsChanged = { RoomManager.updateGuessWhoConfig(cfg.copy(useRewards = it)) },
+                        onNewRewardInputChanged = {
+                            newRewardInput = it
+                            rewardError = null
+                        },
+                        onAddReward = {
+                            val trimmed = newRewardInput.trim()
+                            if (trimmed.isEmpty()) {
+                                rewardError = "Escribe un premio para agregar."
+                            } else {
+                                RoomManager.updateGuessWhoConfig(cfg.copy(rewards = cfg.rewards + trimmed))
+                                newRewardInput = ""
+                                rewardError = null
+                            }
+                        },
+                        onRemoveReward = { idx ->
+                            if (idx in cfg.rewards.indices) {
+                                RoomManager.updateGuessWhoConfig(
+                                    cfg.copy(rewards = cfg.rewards.filterIndexed { i, _ -> i != idx })
+                                )
+                            }
+                        },
+                        onAddLinkedRewardGame = { target ->
+                            val encoded = encodeLinkedGameEntry(target)
+                            if (encoded !in cfg.rewards) {
+                                RoomManager.updateGuessWhoConfig(cfg.copy(rewards = cfg.rewards + encoded))
+                            }
+                            rewardError = null
+                        },
+                        nextButtonText = "CREAR PARTIDA (${roomState.players.size} JUGADORES)",
+                        nextEnabled = roomState.players.size >= 2,
+                        onNext = { RoomManager.openGuessWhoSubmissions() }
+                    )
+                } else {
+                    MultiplayerGuestWaitingSetupCard(
+                        config = cfg,
+                        players = roomState.players
+                    )
+                }
+            }
+
+            RoomGuessWhoPhase.SUBMIT_AND_READY -> {
+                val hasSubmitted = roomState.localPlayerId in gw.submittedPlayerIds
+                val isReady = roomState.localPlayerId in gw.readyPlayerIds
+                val allReady = roomState.players.size >= 2 && roomState.players.all { p ->
+                    p.id in gw.submittedPlayerIds && p.id in gw.readyPlayerIds
+                }
+
+                MultiplayerSubmitAndReadyStep(
+                    category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                    players = roomState.players,
+                    localPlayerId = roomState.localPlayerId,
+                    submittedPlayerIds = gw.submittedPlayerIds,
+                    readyPlayerIds = gw.readyPlayerIds,
+                    myPromptText = myPromptText,
+                    hasSubmitted = hasSubmitted,
+                    isEditingPrompt = !hasSubmitted || editingMyPrompt,
+                    isReady = isReady,
+                    submitError = gw.localSubmitError,
+                    isOwner = isOwner,
+                    allReady = allReady,
+                    onPromptChanged = {
+                        myPromptText = it
+                        RoomManager.clearGuessWhoLocalError()
+                    },
+                    onSubmitPrompt = {
+                        RoomManager.submitGuessWhoPrompt(myPromptText)
+                        if (myPromptText.trim().isNotEmpty()) {
+                            editingMyPrompt = false
+                        }
+                    },
+                    onEditPromptAgain = {
+                        editingMyPrompt = true
+                        if (isReady) RoomManager.toggleGuessWhoReady(false)
+                    },
+                    onToggleReady = { RoomManager.toggleGuessWhoReady(!isReady) },
+                    onStartShuffle = { RoomManager.startGuessWhoShuffle() }
+                )
+            }
+
+            RoomGuessWhoPhase.SHUFFLING -> {
+                GuessWhoShufflingStep(previewName = shufflePreviewName)
+            }
+
+            RoomGuessWhoPhase.TURN_READY, RoomGuessWhoPhase.TURN_ACTIVE -> {
+                if (activeTurn != null) {
+                    MultiplayerSpectatorTurnStep(
+                        assignment = activeTurn,
+                        turnIndex = gw.currentTurnIndex,
+                        totalTurns = gw.assignments.size,
+                        category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                        isActive = gw.phase == RoomGuessWhoPhase.TURN_ACTIVE,
+                        useTimer = cfg.useTimer,
+                        remainingMs = remainingMs,
+                        timeExpired = timeExpired,
+                        isOwner = isOwner,
+                        onOwnerMarkGuessed = { RoomManager.finishGuessWhoTurn(true) },
+                        onOwnerMarkFailed = { RoomManager.finishGuessWhoTurn(false) }
+                    )
+                }
+            }
+
+            RoomGuessWhoPhase.OUTCOME -> {
+                if (activeTurn != null) {
+                    MultiplayerSpectatorOutcomeStep(
+                        playerName = activeTurn.playerName,
+                        assignedPrompt = gw.pendingOutcomePrompt.ifBlank { activeTurn.assignedPrompt },
+                        guessed = gw.pendingOutcomeGuessed == true,
+                        outcomeText = gw.pendingOutcomeText,
+                        isOwner = isOwner,
+                        isLastTurn = gw.currentTurnIndex + 1 >= gw.assignments.size,
+                        onNavigateToGame = onNavigateToGame,
+                        onOwnerNext = { RoomManager.nextGuessWhoTurn() }
+                    )
+                }
+            }
+
+            RoomGuessWhoPhase.IMPOSSIBLE -> {
+                GuessWhoSummaryStep(
+                    assignments = emptyList(),
+                    impossibleDraw = true,
+                    allowSelfOnConflict = cfg.allowSelfOnConflict,
+                    canControl = isOwner,
+                    returnTarget = returnTarget,
+                    onReturnToOriginGame = onReturnToOriginGame,
+                    onEnableFreeSwapAndRetry = { RoomManager.enableSelfOnConflictAndReshuffle() },
+                    onPlayAgainSamePlayers = { RoomManager.restartGuessWhoNewRound(backToSetup = false) },
+                    onBackToSetup = { RoomManager.restartGuessWhoNewRound(backToSetup = true) }
+                )
+            }
+
+            RoomGuessWhoPhase.SUMMARY -> {
+                val localAssignments = gw.assignments.map { a ->
+                    GuessWhoTurnAssignment(
+                        player = a.playerName,
+                        assignedPrompt = a.assignedPrompt,
+                        writtenBy = a.writtenByName,
+                        guessed = a.guessed,
+                        elapsedMs = a.elapsedMs,
+                        rewardOrPenalty = a.rewardOrPenalty
+                    )
+                }
+                GuessWhoSummaryStep(
+                    assignments = localAssignments,
+                    impossibleDraw = false,
+                    allowSelfOnConflict = cfg.allowSelfOnConflict,
+                    canControl = isOwner,
+                    returnTarget = returnTarget,
+                    onReturnToOriginGame = onReturnToOriginGame,
+                    onEnableFreeSwapAndRetry = {},
+                    onPlayAgainSamePlayers = { RoomManager.restartGuessWhoNewRound(backToSetup = false) },
+                    onBackToSetup = { RoomManager.restartGuessWhoNewRound(backToSetup = true) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerGuestWaitingSetupCard(
+    config: RoomGuessWhoConfig,
+    players: List<RoomPlayer>
+) {
+    val themeColors = PreviaTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PreviaGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(22.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "Cambiar configuración o jugadores",
-                style = MaterialTheme.typography.labelLarge,
-                color = themeColors.textPrimary
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = themeColors.accent,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(32.dp)
+                )
+                Text(
+                    text = "Creando partida...",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = themeColors.textPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "El anfitrión está eligiendo las reglas. En cuanto cree la partida, podrás escribir tu personaje.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = themeColors.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        PreviaGlassCard(
+            shape = RoundedCornerShape(22.dp),
+            contentPadding = PaddingValues(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "ESPECIFICACIONES EN VIVO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = themeColors.accentContent
+                )
+                SpecSummaryRow(
+                    label = "Categoría",
+                    value = if (config.useCategory) config.categoryText.ifBlank { "Personalizada" } else "Libre"
+                )
+                SpecSummaryRow(
+                    label = "Tiempo límite",
+                    value = if (config.useTimer) "${config.timerSeconds} segundos" else "Sin límite"
+                )
+                SpecSummaryRow(
+                    label = "Opciones repetidas",
+                    value = if (config.allowDuplicates) "Permitidas" else "No permitidas"
+                )
+                SpecSummaryRow(
+                    label = "Intercambio libre en conflicto",
+                    value = if (config.allowSelfOnConflict) "Activado" else "Desactivado"
+                )
+                SpecSummaryRow(
+                    label = "Castigos",
+                    value = if (config.usePenalties && config.penalties.isNotEmpty()) {
+                        "${config.penalties.size} configurados"
+                    } else "Sin castigos"
+                )
+                SpecSummaryRow(
+                    label = "Premios",
+                    value = if (config.useRewards && config.rewards.isNotEmpty()) {
+                        "${config.rewards.size} configurados"
+                    } else "Sin premios"
+                )
+                SpecSummaryRow(
+                    label = "Jugadores en sala",
+                    value = players.joinToString(", ") { it.name }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecSummaryRow(label: String, value: String) {
+    val themeColors = PreviaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(themeColors.buttonSurface)
+            .border(1.dp, themeColors.cardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = themeColors.textMuted
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+            color = themeColors.textPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MultiplayerSubmitAndReadyStep(
+    category: String?,
+    players: List<RoomPlayer>,
+    localPlayerId: String,
+    submittedPlayerIds: Set<String>,
+    readyPlayerIds: Set<String>,
+    myPromptText: String,
+    hasSubmitted: Boolean,
+    isEditingPrompt: Boolean,
+    isReady: Boolean,
+    submitError: String?,
+    isOwner: Boolean,
+    allReady: Boolean,
+    onPromptChanged: (String) -> Unit,
+    onSubmitPrompt: () -> Unit,
+    onEditPromptAgain: () -> Unit,
+    onToggleReady: () -> Unit,
+    onStartShuffle: () -> Unit
+) {
+    val themeColors = PreviaTheme.colors
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PreviaGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Escribe tu personaje secreto",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = themeColors.textPrimary
+                )
+                if (category != null) {
+                    Text(
+                        text = "Categoría: $category",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = themeColors.accentContent
+                    )
+                }
+
+                if (isEditingPrompt) {
+                    OutlinedTextField(
+                        value = myPromptText,
+                        onValueChange = onPromptChanged,
+                        label = { Text("Personaje, famoso o palabra") },
+                        placeholder = { Text("Ej. Shakira, Batman, tu ex...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { onSubmitPrompt() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = themeColors.accent,
+                            unfocusedBorderColor = themeColors.cardBorder,
+                            focusedTextColor = themeColors.textPrimary,
+                            unfocusedTextColor = themeColors.textPrimary
+                        )
+                    )
+
+                    if (submitError != null) {
+                        Text(
+                            text = submitError,
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                            color = PreviaColors.Rose
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(themeColors.accent)
+                            .clickable(onClick = onSubmitPrompt)
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (hasSubmitted) "ACTUALIZAR PERSONAJE" else "ENVIAR PERSONAJE",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = themeColors.onAccent
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PreviaColors.Emerald.copy(alpha = 0.14f))
+                            .border(1.dp, PreviaColors.Emerald.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = PreviaColors.Emerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Tu personaje ya fue enviado",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = themeColors.textPrimary
+                            )
+                        }
+                        Text(
+                            text = "Cambiar",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = themeColors.accentContent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onEditPromptAgain)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Lista en vivo de quién ya escribió y quién confirmó estar listo
+        PreviaGlassCard(
+            shape = RoundedCornerShape(22.dp),
+            contentPadding = PaddingValues(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val readyCount = players.count { it.id in submittedPlayerIds && it.id in readyPlayerIds }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Estado de jugadores",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = themeColors.textPrimary
+                    )
+                    Text(
+                        text = "$readyCount / ${players.size} listos",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (allReady) PreviaColors.Emerald else themeColors.accentContent
+                    )
+                }
+
+                players.forEach { p ->
+                    val wrote = p.id in submittedPlayerIds
+                    val confirmed = p.id in readyPlayerIds
+                    val isMe = p.id == localPlayerId
+                    val statusColor = when {
+                        wrote && confirmed -> PreviaColors.Emerald
+                        wrote -> PreviaColors.Amber
+                        else -> themeColors.textMuted
+                    }
+                    val statusLabel = when {
+                        wrote && confirmed -> "Listo"
+                        wrote -> "Escribió · Falta listo"
+                        else -> "Escribiendo..."
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isMe) themeColors.accentSoft else themeColors.buttonSurface)
+                            .border(
+                                1.dp,
+                                if (wrote && confirmed) PreviaColors.Emerald.copy(alpha = 0.4f) else themeColors.cardBorder,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = p.name + if (isMe) " (Tú)" else "",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = themeColors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    wrote && confirmed -> Icons.Rounded.CheckCircle
+                                    wrote -> Icons.Rounded.Check
+                                    else -> Icons.Rounded.HourglassEmpty
+                                },
+                                contentDescription = null,
+                                tint = statusColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                color = statusColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Botón personal de confirmación "Estoy listo"
+        if (hasSubmitted) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (isReady) PreviaColors.Emerald.copy(alpha = 0.2f)
+                        else PreviaColors.Emerald
+                    )
+                    .border(
+                        1.5.dp,
+                        PreviaColors.Emerald,
+                        RoundedCornerShape(16.dp)
+                    )
+                    .clickable(onClick = onToggleReady)
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = if (isReady) PreviaColors.Emerald else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (isReady) "ESTOY LISTO ✓ (TOCAR PARA CANCELAR)" else "CONFIRMAR QUE ESTOY LISTO",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isReady) PreviaColors.Emerald else Color.White
+                    )
+                }
+            }
+        }
+
+        if (isOwner) {
+            PreviaPrimaryButton(
+                text = if (allReady) "COMENZAR (CHOCOLATEAR)" else "ESPERANDO A TODOS LISTOS...",
+                icon = Icons.Rounded.Shuffle,
+                gradientColors = listOf(PreviaColors.Indigo, PreviaColors.Purple, themeColors.accent),
+                enabled = allReady,
+                onClick = onStartShuffle
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerSpectatorTurnStep(
+    assignment: RoomGuessWhoAssignment,
+    turnIndex: Int,
+    totalTurns: Int,
+    category: String?,
+    isActive: Boolean,
+    useTimer: Boolean,
+    remainingMs: Long,
+    timeExpired: Boolean,
+    isOwner: Boolean,
+    onOwnerMarkGuessed: () -> Unit,
+    onOwnerMarkFailed: () -> Unit
+) {
+    val themeColors = PreviaTheme.colors
+    val secDisplay = ceil(remainingMs / 1000.0).toInt().coerceAtLeast(0)
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PreviaGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            borderColor = themeColors.accent.copy(alpha = 0.5f),
+            contentPadding = PaddingValues(22.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(themeColors.accentSoft)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        tint = themeColors.accentContent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "TURNO ${turnIndex + 1} DE $totalTurns · ${assignment.playerName.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = themeColors.accentContent
+                    )
+                }
+
+                Text(
+                    text = "A ${assignment.playerName} le tocó:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = themeColors.textSecondary
+                )
+
+                Text(
+                    text = assignment.assignedPrompt,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontWeight = FontWeight.Black,
+                        fontSize = 36.sp
+                    ),
+                    color = themeColors.textPrimary,
+                    textAlign = TextAlign.Center
+                )
+
+                if (category != null) {
+                    Text(
+                        text = "Categoría: $category",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = themeColors.textMuted
+                    )
+                }
+
+                Text(
+                    text = "Escrito por ${assignment.writtenByName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = themeColors.textMuted
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            when {
+                                !isActive -> themeColors.buttonSurface
+                                timeExpired -> PreviaColors.Rose.copy(alpha = 0.2f)
+                                else -> PreviaColors.Cyan.copy(alpha = 0.16f)
+                            }
+                        )
+                        .padding(vertical = 12.dp, horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = when {
+                            !isActive -> "Esperando a que ${assignment.playerName} ponga el celular en su frente..."
+                            timeExpired -> "¡Se acabó el tiempo!"
+                            useTimer -> "Tiempo restante: ${secDisplay}s · ¡Dale pistas!"
+                            else -> "¡Turno activo! Dale pistas sin decir la palabra."
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = when {
+                            !isActive -> themeColors.textSecondary
+                            timeExpired -> PreviaColors.Rose
+                            else -> PreviaColors.Cyan
+                        },
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        if (isOwner && isActive) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PreviaColors.Rose.copy(alpha = 0.18f))
+                        .border(1.dp, PreviaColors.Rose.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOwnerMarkFailed)
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "MARCAR FALLÓ",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PreviaColors.Rose
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PreviaColors.Emerald.copy(alpha = 0.18f))
+                        .border(1.dp, PreviaColors.Emerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOwnerMarkGuessed)
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "MARCAR ADIVINÓ",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PreviaColors.Emerald
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerSpectatorOutcomeStep(
+    playerName: String,
+    assignedPrompt: String,
+    guessed: Boolean,
+    outcomeText: String?,
+    isOwner: Boolean,
+    isLastTurn: Boolean,
+    onNavigateToGame: (PreviaScreen) -> Unit,
+    onOwnerNext: () -> Unit
+) {
+    val themeColors = PreviaTheme.colors
+    val statusColor = if (guessed) PreviaColors.Emerald else PreviaColors.Rose
+    val linkedGame = parseLinkedGameEntry(outcomeText)
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PreviaGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            borderColor = statusColor.copy(alpha = 0.6f),
+            contentPadding = PaddingValues(22.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = when {
+                        linkedGame != null -> Icons.Rounded.SportsEsports
+                        guessed -> Icons.Rounded.EmojiEvents
+                        else -> Icons.Rounded.WarningAmber
+                    },
+                    contentDescription = null,
+                    tint = statusColor,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = if (guessed) "¡PREMIO PARA ${playerName.uppercase()}!" else "¡CASTIGO PARA ${playerName.uppercase()}!",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = statusColor,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = if (linkedGame != null) "¡Toca jugar ${linkedGame.displayName}!" else outcomeText.orEmpty(),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = themeColors.textPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Le había tocado: $assignedPrompt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = themeColors.textMuted
+                )
+            }
+        }
+
+        if (isOwner) {
+            if (linkedGame != null) {
+                PreviaPrimaryButton(
+                    text = "IR A ${linkedGame.displayName.uppercase()}",
+                    icon = Icons.Rounded.SportsEsports,
+                    gradientColors = listOf(statusColor, themeColors.accent),
+                    onClick = { onNavigateToGame(linkedGame) }
+                )
+            }
+            PreviaPrimaryButton(
+                text = if (isLastTurn) "VER RESUMEN" else "SIGUIENTE TURNO",
+                icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
+                onClick = onOwnerNext
             )
         }
     }

@@ -110,6 +110,7 @@ fun DiceGameScreen(
     onRandomSingleRuleChanged: (Boolean) -> Unit,
     onOpenRulesScreen: () -> Unit,
     onBack: () -> Unit,
+    backLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -380,7 +381,7 @@ fun DiceGameScreen(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        PreviaGameTopBar(onBack = onBack) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

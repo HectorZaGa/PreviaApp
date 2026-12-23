@@ -752,6 +752,46 @@ fun DiceAppearanceBottomSheet(
                 }
             }
 
+            // Modo contraste: profundiza sombras en caras laterales y resalta la cara superior
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(panelSurface)
+                    .border(1.dp, panelBorder, RoundedCornerShape(16.dp))
+                    .clickable {
+                        onAppearanceChanged(appearance.copy(contrastMode = !appearance.contrastMode))
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Modo contraste",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = textPrimary
+                    )
+                    Text(
+                        text = "Oscurece más las caras laterales para resaltar la cara superior ganadora.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textSecondary
+                    )
+                }
+                Switch(
+                    checked = appearance.contrastMode,
+                    onCheckedChange = { enabled ->
+                        onAppearanceChanged(appearance.copy(contrastMode = enabled))
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = onAccent,
+                        checkedTrackColor = accent
+                    )
+                )
+            }
+
             Spacer(modifier = Modifier.height(2.dp))
 
             Button(

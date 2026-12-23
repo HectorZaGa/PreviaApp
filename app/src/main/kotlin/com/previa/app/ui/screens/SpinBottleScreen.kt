@@ -55,6 +55,7 @@ import kotlin.random.Random
 @Composable
 fun SpinBottleScreen(
     onBack: () -> Unit,
+    backLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -89,7 +90,7 @@ fun SpinBottleScreen(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        PreviaGameTopBar(onBack = onBack) {
+        PreviaGameTopBar(onBack = onBack, backLabel = backLabel) {
             Text(
                 text = "Pon el móvil en la mesa",
                 style = MaterialTheme.typography.labelSmall.copy(

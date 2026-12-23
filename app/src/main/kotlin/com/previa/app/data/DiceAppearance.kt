@@ -62,7 +62,8 @@ data class DiceAppearanceState(
     val fontWeight: Int = 700,
     val fontScale: Float = 1.0f,
     val showFloorDot: Boolean = true,
-    val showFloorBar: Boolean = false
+    val showFloorBar: Boolean = false,
+    val contrastMode: Boolean = false
 ) {
     fun asSharedSlot(): DieSlotAppearance = DieSlotAppearance(
         surfaceStyle = surfaceStyle,
@@ -106,7 +107,8 @@ data class ResolvedDieAppearance(
     val fontWeight: Int = 700,
     val fontScale: Float = 1.0f,
     val showFloorDot: Boolean = true,
-    val showFloorBar: Boolean = false
+    val showFloorBar: Boolean = false,
+    val contrastMode: Boolean = false
 )
 
 object DiceAppearanceRepository {
@@ -123,6 +125,7 @@ object DiceAppearanceRepository {
     private const val KEY_FONT_SCALE = "dice_app_font_scale"
     private const val KEY_FLOOR_DOT = "dice_app_floor_dot"
     private const val KEY_FLOOR_BAR = "dice_app_floor_bar"
+    private const val KEY_CONTRAST_MODE = "dice_app_contrast_mode"
 
     val BODY_COLOR_PRESETS = listOf(
         "#F5F1E8", // Marfil
@@ -177,7 +180,8 @@ object DiceAppearanceRepository {
             fontWeight = prefs.getInt(KEY_FONT_WEIGHT, 700).coerceIn(200, 900),
             fontScale = prefs.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.65f, 1.35f),
             showFloorDot = prefs.getBoolean(KEY_FLOOR_DOT, true),
-            showFloorBar = prefs.getBoolean(KEY_FLOOR_BAR, false)
+            showFloorBar = prefs.getBoolean(KEY_FLOOR_BAR, false),
+            contrastMode = prefs.getBoolean(KEY_CONTRAST_MODE, false)
         )
     }
 
@@ -207,6 +211,7 @@ object DiceAppearanceRepository {
             .putFloat(KEY_FONT_SCALE, state.fontScale.coerceIn(0.65f, 1.35f))
             .putBoolean(KEY_FLOOR_DOT, state.showFloorDot)
             .putBoolean(KEY_FLOOR_BAR, state.showFloorBar)
+            .putBoolean(KEY_CONTRAST_MODE, state.contrastMode)
             .apply()
     }
 
@@ -216,6 +221,7 @@ object DiceAppearanceRepository {
         val fontScale = state.fontScale.coerceIn(0.65f, 1.35f)
         val showFloorDot = state.showFloorDot
         val showFloorBar = state.showFloorBar
+        val contrastMode = state.contrastMode
 
         if (state.useDefaultPerDie) {
             val base = when (diceType) {
@@ -290,7 +296,8 @@ object DiceAppearanceRepository {
                 fontWeight = fontWeight,
                 fontScale = fontScale,
                 showFloorDot = showFloorDot,
-                showFloorBar = showFloorBar
+                showFloorBar = showFloorBar,
+                contrastMode = contrastMode
             )
         }
 
@@ -311,7 +318,8 @@ object DiceAppearanceRepository {
             fontWeight = fontWeight,
             fontScale = fontScale,
             showFloorDot = showFloorDot,
-            showFloorBar = showFloorBar
+            showFloorBar = showFloorBar,
+            contrastMode = contrastMode
         )
     }
 

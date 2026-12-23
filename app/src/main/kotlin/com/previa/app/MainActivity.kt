@@ -191,6 +191,55 @@ private fun PreviaRootApp(
     val roomState by RoomManager.state.collectAsState()
     var wasRoomActive by remember { mutableStateOf(false) }
     var lastSyncedRoomScreen by remember { mutableStateOf<PreviaScreen?>(null) }
+    var localReturnStack by remember { mutableStateOf<List<PreviaScreen>>(emptyList()) }
+
+    val activeReturnTarget: PreviaScreen? = if (roomState.isActive) {
+        roomState.returnTarget
+    } else {
+        localReturnStack.lastOrNull()
+    }
+
+    fun navigateToLinkedGame(origin: PreviaScreen, target: PreviaScreen) {
+        onGameFullscreenChanged(false)
+        if (roomState.isActive && roomState.isOwner) {
+            lastSyncedRoomScreen = target
+            RoomManager.launchLinkedGame(target)
+            currentScreen = target
+        } else if (!roomState.isActive) {
+            if (origin != PreviaScreen.Menu && origin != PreviaScreen.MultiplayerLobby && origin != target) {
+                if (localReturnStack.lastOrNull() != origin) {
+                    localReturnStack = localReturnStack + origin
+                }
+            }
+            currentScreen = target
+        }
+    }
+
+    fun navigateBackFromGame() {
+        onGameFullscreenChanged(false)
+        if (roomState.isActive) {
+            if (roomState.isOwner) {
+                val target = roomState.returnTarget ?: PreviaScreen.MultiplayerLobby
+                lastSyncedRoomScreen = target
+                if (roomState.returnTarget != null) {
+                    RoomManager.returnToPreviousGame()
+                } else {
+                    RoomManager.returnToLobby()
+                }
+                currentScreen = target
+            } else {
+                currentScreen = roomState.returnTarget ?: PreviaScreen.MultiplayerLobby
+            }
+        } else {
+            val prev = localReturnStack.lastOrNull()
+            if (prev != null) {
+                localReturnStack = localReturnStack.dropLast(1)
+                currentScreen = prev
+            } else {
+                currentScreen = PreviaScreen.Menu
+            }
+        }
+    }
 
     // Sincronizar la pantalla activa solo cuando entra a la sala o cambia realmente el activeScreen remoto,
     // sin pisar la navegación local al pulsar "← Juegos".
@@ -241,14 +290,10 @@ private fun PreviaRootApp(
     val bgStop4 by animateColorAsState(targetStops[4], tween(500), label = "bg4")
 
     BackHandler(enabled = currentScreen != PreviaScreen.Menu && !showRulesScreen && !showSettingsScreen) {
-        if (roomState.isActive && currentScreen != PreviaScreen.MultiplayerLobby) {
-            if (roomState.isOwner) {
-                lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
-                RoomManager.returnToLobby()
-            }
-            currentScreen = PreviaScreen.MultiplayerLobby
-        } else {
+        if (currentScreen == PreviaScreen.MultiplayerLobby) {
             currentScreen = PreviaScreen.Menu
+        } else {
+            navigateBackFromGame()
         }
     }
 
@@ -329,26 +374,14 @@ private fun PreviaRootApp(
                         ) {
                             GuessWhoScreen(
                                 onFullscreenChanged = onGameFullscreenChanged,
-                                onBack = {
-                                    onGameFullscreenChanged(false)
-                                    if (roomState.isActive && roomState.isOwner) {
-                                        lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
-                                        RoomManager.returnToLobby()
-                                        currentScreen = PreviaScreen.MultiplayerLobby
-                                    } else if (roomState.isActive) {
-                                        currentScreen = PreviaScreen.MultiplayerLobby
-                                    } else {
-                                        currentScreen = PreviaScreen.Menu
-                                    }
-                                },
+                                onBack = { navigateBackFromGame() },
+                                backLabel = activeReturnTarget?.displayName,
+                                returnTarget = activeReturnTarget,
+                                onReturnToOriginGame = { navigateBackFromGame() },
                                 onNavigateToGame = { target ->
-                                    onGameFullscreenChanged(false)
-                                    if (roomState.isActive && roomState.isOwner) {
-                                        RoomManager.launchGame(target)
-                                    } else {
-                                        currentScreen = target
-                                    }
+                                    navigateToLinkedGame(PreviaScreen.GuessWho, target)
                                 },
+                                roomState = if (roomState.isActive) roomState else null,
                                 roomPlayers = roomState.players.map { it.name },
                                 isMultiplayer = roomState.isActive,
                                 isRoomOwner = roomState.isOwner,
@@ -372,30 +405,15 @@ private fun PreviaRootApp(
                                 onRoomRollRequested = { RoomManager.requestDiceRoll() },
                                 onRoomStartTable = { RoomManager.startDiceTable() },
                                 onNavigateToGame = { target ->
-                                    onGameFullscreenChanged(false)
-                                    if (roomState.isActive && roomState.isOwner) {
-                                        RoomManager.launchGame(target)
-                                    } else {
-                                        currentScreen = target
-                                    }
+                                    navigateToLinkedGame(PreviaScreen.Dice, target)
                                 },
                                 onDiceTypeChanged = { newType ->
                                     diceType = newType
                                     DiceRulesRepository.saveDiceType(context, newType)
-                                    val newSides = newType.sides
-                                    val finalRules = if (rulesState.rules.any { it.face > newSides }) {
-                                        val adjusted = rulesState.rules.map { rule ->
-                                            if (rule.face > newSides) rule.copy(face = newSides) else rule
-                                        }
-                                        val updated = rulesState.updateActiveRules(adjusted)
-                                        rulesState = updated
-                                        DiceRulesRepository.saveRules(context, updated)
-                                        updated
-                                    } else {
-                                        rulesState
-                                    }
+                                    // Fix no destructivo: conservar intacta la cara original de las reglas
+                                    // al bajar de caras (ej. d6 -> d4) para que vuelvan a activarse al subir.
                                     if (roomState.isActive && roomState.isOwner) {
-                                        RoomManager.updateDiceConfig(newType, diceCount, finalRules)
+                                        RoomManager.updateDiceConfig(newType, diceCount, rulesState)
                                     }
                                 },
                                 onCountChanged = { newCount ->
@@ -430,17 +448,8 @@ private fun PreviaRootApp(
                                     persistRules(rulesState.copy(randomSingleRule = randomSingle))
                                 },
                                 onOpenRulesScreen = { showRulesScreen = true },
-                                onBack = {
-                                    if (roomState.isActive && roomState.isOwner) {
-                                        lastSyncedRoomScreen = PreviaScreen.MultiplayerLobby
-                                        RoomManager.returnToLobby()
-                                        currentScreen = PreviaScreen.MultiplayerLobby
-                                    } else if (roomState.isActive) {
-                                        currentScreen = PreviaScreen.MultiplayerLobby
-                                    } else {
-                                        currentScreen = PreviaScreen.Menu
-                                    }
-                                },
+                                onBack = { navigateBackFromGame() },
+                                backLabel = activeReturnTarget?.displayName,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.height(8.dp))
@@ -466,20 +475,27 @@ private fun PreviaRootApp(
                         ) {
                             when (screen) {
                                 PreviaScreen.Menu -> HomeMenuScreen(
-                                    onOpenGame = { currentScreen = it },
+                                    onOpenGame = {
+                                        localReturnStack = emptyList()
+                                        currentScreen = it
+                                    },
                                     roomState = roomState
                                 )
                                 PreviaScreen.NeverHaveIEver -> NeverHaveIEverScreen(
-                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                    onBack = { navigateBackFromGame() },
+                                    backLabel = activeReturnTarget?.displayName
                                 )
                                 PreviaScreen.TruthOrDare -> TruthOrDareScreen(
-                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                    onBack = { navigateBackFromGame() },
+                                    backLabel = activeReturnTarget?.displayName
                                 )
                                 PreviaScreen.SpinBottle -> SpinBottleScreen(
-                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                    onBack = { navigateBackFromGame() },
+                                    backLabel = activeReturnTarget?.displayName
                                 )
                                 PreviaScreen.KingsCup -> KingsCupScreen(
-                                    onBack = { currentScreen = PreviaScreen.Menu }
+                                    onBack = { navigateBackFromGame() },
+                                    backLabel = activeReturnTarget?.displayName
                                 )
                                 PreviaScreen.MultiplayerLobby, PreviaScreen.Dice, PreviaScreen.GuessWho -> Unit
                             }
