@@ -121,6 +121,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.zxing.core)
     implementation(libs.play.services.code.scanner)
+    implementation(libs.play.services.nearby)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

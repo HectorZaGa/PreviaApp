@@ -141,6 +141,14 @@ data class QrJoinPayload(
     val candidateIps: List<String> = emptyList()
 )
 
+data class DiscoveredEndpoint(
+    val id: String,
+    val name: String,
+    val roomCode: String = "",
+    val subtitle: String = "",
+    val transportType: RoomTransportType
+)
+
 object RoomJsonCodec {
     fun encodeAppearance(a: DiceAppearanceState): JSONObject = JSONObject().apply {
         put("useDefault", a.useDefaultPerDie)

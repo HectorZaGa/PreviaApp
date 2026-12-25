@@ -1,5 +1,13 @@
 package com.previa.app.ui.screens
 
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,8 +45,11 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,10 +59,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +87,9 @@ import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceRulesState
 import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
+import com.previa.app.multiplayer.BluetoothRoomTransport
+import com.previa.app.multiplayer.DiscoveredEndpoint
+import com.previa.app.multiplayer.NearbyRoomTransport
 import com.previa.app.multiplayer.QrCodeUtils
 import com.previa.app.multiplayer.RoomManager
 import com.previa.app.multiplayer.RoomState
@@ -97,6 +114,11 @@ fun MultiplayerLobbyScreen(
     val context = LocalContext.current
     val themeColors = PreviaTheme.colors
 
+    val nearbyAvailable = remember(context) { NearbyRoomTransport.isAvailable(context) }
+    val bluetoothAvailable = remember(context) { BluetoothRoomTransport.isAvailable(context) }
+    val discoveredEndpoints by RoomManager.discoveredEndpoints.collectAsState()
+    val isDiscovering by RoomManager.isDiscovering.collectAsState()
+
     var playerName by remember { mutableStateOf(RoomManager.loadSavedPlayerName(context)) }
     var selectedTransport by remember { mutableStateOf(RoomTransportType.WIFI_QR) }
     var manualIp by remember { mutableStateOf("") }
@@ -105,6 +127,45 @@ fun MultiplayerLobbyScreen(
     var showManualJoin by remember { mutableStateOf(false) }
     var showQrExpanded by remember { mutableStateOf(true) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var pendingPermissionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val denied = results.filterValues { !it }.keys
+        if (denied.isEmpty()) {
+            localError = null
+            val action = pendingPermissionAction
+            pendingPermissionAction = null
+            action?.invoke()
+        } else {
+            pendingPermissionAction = null
+            localError = "Se necesitan permisos de Bluetooth / dispositivos cercanos para usar este modo."
+        }
+    }
+
+    val discoverableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ -> }
+
+    fun runWithTransportPermissions(transport: RoomTransportType, action: () -> Unit) {
+        val required = requiredPermissionsForTransport(transport)
+        val missing = required.filter { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            action()
+        } else {
+            pendingPermissionAction = action
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            RoomManager.stopDiscovery()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -224,7 +285,14 @@ fun MultiplayerLobbyScreen(
                         color = themeColors.textPrimary
                     )
                     Text(
-                        text = "Conecta varios celulares en la misma red Wi-Fi o Hotspot usando QR. El anfitrión controla el orden de turnos y los juegos.",
+                        text = when (selectedTransport) {
+                            RoomTransportType.WIFI_QR ->
+                                "Conecta varios celulares en la misma red Wi-Fi o Hotspot usando QR. El anfitrión controla turnos y juegos."
+                            RoomTransportType.NEARBY ->
+                                "Descubrimiento automático sin Wi-Fi ni emparejamiento mediante Google Nearby (combina Bluetooth y Wi-Fi Direct)."
+                            RoomTransportType.BLUETOOTH_CLASSIC ->
+                                "Conexión directa por Bluetooth clásico sin internet ni Google Play Services (ideal para hasta 6 jugadores)."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = themeColors.textSecondary
                     )
@@ -270,32 +338,48 @@ fun MultiplayerLobbyScreen(
                     ) {
                         TransportModeChip(
                             title = "Wi-Fi + QR",
-                            subtitle = "Activo",
+                            subtitle = "Rápido",
                             icon = Icons.Rounded.Wifi,
                             selected = selectedTransport == RoomTransportType.WIFI_QR,
                             enabled = true,
-                            onClick = { selectedTransport = RoomTransportType.WIFI_QR },
+                            onClick = {
+                                RoomManager.stopDiscovery()
+                                selectedTransport = RoomTransportType.WIFI_QR
+                                localError = null
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         TransportModeChip(
                             title = "Nearby",
-                            subtitle = "Fase 3",
+                            subtitle = if (nearbyAvailable) "Auto" else "Sin GMS",
                             icon = Icons.Rounded.Sensors,
                             selected = selectedTransport == RoomTransportType.NEARBY,
-                            enabled = false,
+                            enabled = nearbyAvailable,
                             onClick = {
-                                localError = "Google Nearby estará disponible en la siguiente fase. Usa Wi-Fi + QR por ahora."
+                                if (nearbyAvailable) {
+                                    RoomManager.stopDiscovery()
+                                    selectedTransport = RoomTransportType.NEARBY
+                                    localError = null
+                                } else {
+                                    localError = "Google Play Services no está disponible en este dispositivo. Usa Wi-Fi + QR o Bluetooth clásico."
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         )
                         TransportModeChip(
                             title = "Bluetooth",
-                            subtitle = "Fase 3",
+                            subtitle = if (bluetoothAvailable) "Sin Wi-Fi" else "No disp.",
                             icon = Icons.Rounded.Bluetooth,
                             selected = selectedTransport == RoomTransportType.BLUETOOTH_CLASSIC,
-                            enabled = false,
+                            enabled = bluetoothAvailable,
                             onClick = {
-                                localError = "Bluetooth clásico estará disponible en la siguiente fase. Usa Wi-Fi + QR por ahora."
+                                if (bluetoothAvailable) {
+                                    RoomManager.stopDiscovery()
+                                    selectedTransport = RoomTransportType.BLUETOOTH_CLASSIC
+                                    localError = null
+                                } else {
+                                    localError = "Este dispositivo no tiene adaptador Bluetooth."
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -305,21 +389,57 @@ fun MultiplayerLobbyScreen(
 
             // Crear sala como Owner
             PreviaPrimaryButton(
-                text = "CREAR SALA (SOY ANFITRIÓN)",
-                icon = Icons.Rounded.QrCode2,
+                text = when (selectedTransport) {
+                    RoomTransportType.WIFI_QR -> "CREAR SALA WI-FI (QR)"
+                    RoomTransportType.NEARBY -> "CREAR SALA NEARBY"
+                    RoomTransportType.BLUETOOTH_CLASSIC -> "CREAR SALA BLUETOOTH"
+                },
+                icon = when (selectedTransport) {
+                    RoomTransportType.WIFI_QR -> Icons.Rounded.QrCode2
+                    RoomTransportType.NEARBY -> Icons.Rounded.Sensors
+                    RoomTransportType.BLUETOOTH_CLASSIC -> Icons.Rounded.Bluetooth
+                },
                 gradientColors = listOf(themeColors.accent, PreviaColors.Purple, PreviaColors.Indigo),
                 onClick = {
                     val clean = playerName.trim().ifBlank { "Anfitrión" }
                     playerName = clean
                     RoomManager.savePlayerName(context, clean)
                     localError = null
-                    RoomManager.createWifiRoom(
-                        ownerName = clean,
-                        ownerAppearance = localDiceAppearance,
-                        diceType = currentDiceType,
-                        diceCount = diceCount,
-                        rulesState = rulesState
-                    )
+                    when (selectedTransport) {
+                        RoomTransportType.WIFI_QR -> {
+                            RoomManager.createWifiRoom(
+                                ownerName = clean,
+                                ownerAppearance = localDiceAppearance,
+                                diceType = currentDiceType,
+                                diceCount = diceCount,
+                                rulesState = rulesState
+                            )
+                        }
+                        RoomTransportType.NEARBY -> {
+                            runWithTransportPermissions(RoomTransportType.NEARBY) {
+                                RoomManager.createNearbyRoom(
+                                    context = context,
+                                    ownerName = clean,
+                                    ownerAppearance = localDiceAppearance,
+                                    diceType = currentDiceType,
+                                    diceCount = diceCount,
+                                    rulesState = rulesState
+                                )
+                            }
+                        }
+                        RoomTransportType.BLUETOOTH_CLASSIC -> {
+                            runWithTransportPermissions(RoomTransportType.BLUETOOTH_CLASSIC) {
+                                RoomManager.createBluetoothRoom(
+                                    context = context,
+                                    ownerName = clean,
+                                    ownerAppearance = localDiceAppearance,
+                                    diceType = currentDiceType,
+                                    diceCount = diceCount,
+                                    rulesState = rulesState
+                                )
+                            }
+                        }
+                    }
                 }
             )
 
@@ -335,167 +455,285 @@ fun MultiplayerLobbyScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = themeColors.textPrimary
                     )
-                    Text(
-                        text = "Escanea el QR que aparece en el celular del anfitrión o ingresa su IP manualmente.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = themeColors.textSecondary
-                    )
 
-                    PreviaPrimaryButton(
-                        text = "ESCANEAR QR",
-                        icon = Icons.Rounded.QrCodeScanner,
-                        gradientColors = listOf(PreviaColors.Cyan, PreviaColors.Blue),
-                        onClick = {
-                            val clean = playerName.trim().ifBlank { "Jugador" }
-                            playerName = clean
-                            RoomManager.savePlayerName(context, clean)
-                            localError = null
-                            QrCodeUtils.launchRoomQrScanner(
-                                context = context,
-                                onPayloadScanned = { payload ->
-                                    RoomManager.joinWifiRoom(
-                                        hostIp = payload.ip,
-                                        port = payload.port,
-                                        roomCode = payload.code,
-                                        playerName = clean,
-                                        appearance = localDiceAppearance,
-                                        candidateIps = payload.candidateIps
+                    when (selectedTransport) {
+                        RoomTransportType.WIFI_QR -> {
+                            Text(
+                                text = "Escanea el QR que aparece en el celular del anfitrión o ingresa su IP manualmente.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = themeColors.textSecondary
+                            )
+
+                            PreviaPrimaryButton(
+                                text = "ESCANEAR QR",
+                                icon = Icons.Rounded.QrCodeScanner,
+                                gradientColors = listOf(PreviaColors.Cyan, PreviaColors.Blue),
+                                onClick = {
+                                    val clean = playerName.trim().ifBlank { "Jugador" }
+                                    playerName = clean
+                                    RoomManager.savePlayerName(context, clean)
+                                    localError = null
+                                    QrCodeUtils.launchRoomQrScanner(
+                                        context = context,
+                                        onPayloadScanned = { payload ->
+                                            RoomManager.joinWifiRoom(
+                                                hostIp = payload.ip,
+                                                port = payload.port,
+                                                roomCode = payload.code,
+                                                playerName = clean,
+                                                appearance = localDiceAppearance,
+                                                candidateIps = payload.candidateIps
+                                            )
+                                        },
+                                        onInvalidQr = {
+                                            localError = "El código QR no corresponde a una sala de PreviaApp."
+                                        },
+                                        onError = { e ->
+                                            localError = "No se pudo abrir el escáner QR de Google (${e.message ?: "error"})."
+                                        }
                                     )
-                                },
-                                onInvalidQr = {
-                                    localError = "El código QR no corresponde a una sala de PreviaApp."
-                                },
-                                onError = { e ->
-                                    localError = "No se pudo abrir el escáner QR de Google (${e.message ?: "error"})."
                                 }
                             )
-                        }
-                    )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showManualJoin = !showManualJoin }
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (showManualJoin) "Ocultar conexión manual" else "Conectar por IP manualmente",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = themeColors.accentContent
-                        )
-                        Icon(
-                            imageVector = if (showManualJoin) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = themeColors.accentContent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showManualJoin = !showManualJoin }
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (showManualJoin) "Ocultar conexión manual" else "Conectar por IP manualmente",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = themeColors.accentContent
+                                )
+                                Icon(
+                                    imageVector = if (showManualJoin) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = themeColors.accentContent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                    if (showManualJoin) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = manualIp,
-                                onValueChange = { manualIp = it },
-                                label = { Text("IP del anfitrión") },
-                                placeholder = { Text("192.168.1.15") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.5f),
-                                shape = RoundedCornerShape(14.dp),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Next
+                            if (showManualJoin) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = manualIp,
+                                        onValueChange = { manualIp = it },
+                                        label = { Text("IP del anfitrión") },
+                                        placeholder = { Text("192.168.1.15") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1.5f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Uri,
+                                            imeAction = ImeAction.Next
+                                        )
+                                    )
+                                    OutlinedTextField(
+                                        value = manualPort,
+                                        onValueChange = { manualPort = it.filter { ch -> ch.isDigit() }.take(5) },
+                                        label = { Text("Puerto") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(0.9f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Next
+                                        )
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = manualCode,
+                                    onValueChange = { manualCode = it.uppercase().take(6) },
+                                    label = { Text("Código de sala (opcional)") },
+                                    placeholder = { Text("Ej. K7M2P") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Characters,
+                                        imeAction = ImeAction.Done
+                                    )
                                 )
-                            )
-                            OutlinedTextField(
-                                value = manualPort,
-                                onValueChange = { manualPort = it.filter { ch -> ch.isDigit() }.take(5) },
-                                label = { Text("Puerto") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.9f),
-                                shape = RoundedCornerShape(14.dp),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                )
-                            )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(themeColors.accent)
+                                        .clickable {
+                                            val ip = manualIp.trim()
+                                            val port = manualPort.toIntOrNull() ?: WifiRoomTransport.DEFAULT_PORT
+                                            if (ip.isEmpty()) {
+                                                localError = "Ingresa la IP del anfitrión."
+                                            } else {
+                                                val clean = playerName.trim().ifBlank { "Jugador" }
+                                                playerName = clean
+                                                RoomManager.savePlayerName(context, clean)
+                                                localError = null
+                                                RoomManager.joinWifiRoom(
+                                                    hostIp = ip,
+                                                    port = port,
+                                                    roomCode = manualCode,
+                                                    playerName = clean,
+                                                    appearance = localDiceAppearance
+                                                )
+                                            }
+                                        }
+                                        .padding(vertical = 13.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Login,
+                                            contentDescription = null,
+                                            tint = themeColors.onAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "UNIRSE A LA SALA",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = themeColors.onAccent
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        OutlinedTextField(
-                            value = manualCode,
-                            onValueChange = { manualCode = it.uppercase().take(6) },
-                            label = { Text("Código de sala (opcional)") },
-                            placeholder = { Text("Ej. K7M2P") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Characters,
-                                imeAction = ImeAction.Done
+
+                        RoomTransportType.NEARBY -> {
+                            Text(
+                                text = "Busca salas creadas con Google Nearby cerca de ti y toca una para conectarte.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = themeColors.textSecondary
                             )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(themeColors.accent)
-                                .clickable {
-                                    val ip = manualIp.trim()
-                                    val port = manualPort.toIntOrNull() ?: WifiRoomTransport.DEFAULT_PORT
-                                    if (ip.isEmpty()) {
-                                        localError = "Ingresa la IP del anfitrión."
+
+                            PreviaPrimaryButton(
+                                text = if (isDiscovering) "DETENER BÚSQUEDA" else "BUSCAR SALAS CERCANAS",
+                                icon = if (isDiscovering) Icons.Rounded.Stop else Icons.Rounded.Radar,
+                                gradientColors = if (isDiscovering) {
+                                    listOf(PreviaColors.Rose, PreviaColors.Amber)
+                                } else {
+                                    listOf(PreviaColors.Cyan, PreviaColors.Blue)
+                                },
+                                onClick = {
+                                    if (isDiscovering) {
+                                        RoomManager.stopDiscovery()
                                     } else {
-                                        val clean = playerName.trim().ifBlank { "Jugador" }
-                                        playerName = clean
-                                        RoomManager.savePlayerName(context, clean)
                                         localError = null
-                                        RoomManager.joinWifiRoom(
-                                            hostIp = ip,
-                                            port = port,
-                                            roomCode = manualCode,
+                                        runWithTransportPermissions(RoomTransportType.NEARBY) {
+                                            RoomManager.startNearbyDiscovery(context)
+                                        }
+                                    }
+                                }
+                            )
+
+                            val nearbyItems = discoveredEndpoints.filter { it.transportType == RoomTransportType.NEARBY }
+                            DiscoveredEndpointsSection(
+                                endpoints = nearbyItems,
+                                isSearching = isDiscovering,
+                                emptyMessage = if (isDiscovering) {
+                                    "Buscando salas cercanas con Google Nearby..."
+                                } else {
+                                    "Pulsa 'Buscar salas cercanas' cuando el anfitrión ya haya creado su sala."
+                                },
+                                icon = Icons.Rounded.Sensors,
+                                onSelect = { endpoint ->
+                                    val clean = playerName.trim().ifBlank { "Jugador" }
+                                    playerName = clean
+                                    RoomManager.savePlayerName(context, clean)
+                                    localError = null
+                                    runWithTransportPermissions(RoomTransportType.NEARBY) {
+                                        RoomManager.joinNearbyRoom(
+                                            context = context,
+                                            endpoint = endpoint,
                                             playerName = clean,
                                             appearance = localDiceAppearance
                                         )
                                     }
                                 }
-                                .padding(vertical = 13.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Login,
-                                    contentDescription = null,
-                                    tint = themeColors.onAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "UNIRSE A LA SALA",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = themeColors.onAccent
-                                )
-                            }
+                            )
+                        }
+
+                        RoomTransportType.BLUETOOTH_CLASSIC -> {
+                            Text(
+                                text = "Conéctate a un celular vinculado o cercano que tenga abierta una sala Bluetooth de PreviaApp.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = themeColors.textSecondary
+                            )
+
+                            PreviaPrimaryButton(
+                                text = if (isDiscovering) "DETENER ESCANEO" else "BUSCAR DISPOSITIVOS BLUETOOTH",
+                                icon = if (isDiscovering) Icons.Rounded.Stop else Icons.Rounded.Bluetooth,
+                                gradientColors = if (isDiscovering) {
+                                    listOf(PreviaColors.Rose, PreviaColors.Amber)
+                                } else {
+                                    listOf(PreviaColors.Cyan, PreviaColors.Blue)
+                                },
+                                onClick = {
+                                    if (isDiscovering) {
+                                        RoomManager.stopDiscovery()
+                                    } else {
+                                        localError = null
+                                        runWithTransportPermissions(RoomTransportType.BLUETOOTH_CLASSIC) {
+                                            RoomManager.startBluetoothScan(context)
+                                        }
+                                    }
+                                }
+                            )
+
+                            val btItems = discoveredEndpoints.filter { it.transportType == RoomTransportType.BLUETOOTH_CLASSIC }
+                            DiscoveredEndpointsSection(
+                                endpoints = btItems,
+                                isSearching = isDiscovering,
+                                emptyMessage = if (isDiscovering) {
+                                    "Escaneando dispositivos Bluetooth cercanos..."
+                                } else {
+                                    "Pulsa 'Buscar dispositivos Bluetooth' para ver celulares vinculados y cercanos."
+                                },
+                                icon = Icons.Rounded.Bluetooth,
+                                onSelect = { endpoint ->
+                                    val clean = playerName.trim().ifBlank { "Jugador" }
+                                    playerName = clean
+                                    RoomManager.savePlayerName(context, clean)
+                                    localError = null
+                                    runWithTransportPermissions(RoomTransportType.BLUETOOTH_CLASSIC) {
+                                        RoomManager.joinBluetoothRoom(
+                                            context = context,
+                                            endpoint = endpoint,
+                                            playerName = clean,
+                                            appearance = localDiceAppearance
+                                        )
+                                    }
+                                }
+                            )
                         }
                     }
                 }
             }
         } else {
             // --- DENTRO DE LA SALA (LOBBY ACTIVO) ---
+            val isWifiRoom = roomState.transportType == RoomTransportType.WIFI_QR
             val qrUri = remember(roomState.hostIp, roomState.hostCandidateIps, roomState.hostPort, roomState.roomCode) {
-                QrCodeUtils.buildJoinUri(
-                    ip = roomState.hostIp,
-                    port = roomState.hostPort,
-                    code = roomState.roomCode,
-                    candidateIps = roomState.hostCandidateIps
-                )
+                if (isWifiRoom) {
+                    QrCodeUtils.buildJoinUri(
+                        ip = roomState.hostIp,
+                        port = roomState.hostPort,
+                        code = roomState.roomCode,
+                        candidateIps = roomState.hostCandidateIps
+                    )
+                } else ""
             }
-            val qrBitmap = remember(qrUri) { QrCodeUtils.generateQrBitmap(qrUri, 540) }
+            val qrBitmap = remember(qrUri) {
+                if (qrUri.isNotBlank()) QrCodeUtils.generateQrBitmap(qrUri, 540) else null
+            }
 
             PreviaGlassCard(
                 shape = RoundedCornerShape(24.dp),
@@ -508,20 +746,27 @@ fun MultiplayerLobbyScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "SALA ${roomState.roomCode}",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = themeColors.textPrimary
                             )
                             Text(
-                                text = if (roomState.isOwner) "Eres el Anfitrión · ${roomState.hostIp}:${roomState.hostPort}"
-                                else "Conectado como ${roomState.localPlayerName}",
+                                text = when {
+                                    !roomState.isOwner -> "Conectado como ${roomState.localPlayerName} · ${roomState.transportType.label}"
+                                    roomState.transportType == RoomTransportType.WIFI_QR ->
+                                        "Anfitrión · ${roomState.hostIp}:${roomState.hostPort}"
+                                    roomState.transportType == RoomTransportType.NEARBY ->
+                                        "Anfitrión · Visible por Google Nearby"
+                                    else ->
+                                        "Anfitrión · Bluetooth (${roomState.hostIp.ifBlank { "Activo" }})"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = themeColors.textSecondary
                             )
                         }
-                        if (roomState.isOwner) {
+                        if (roomState.isOwner && isWifiRoom) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
@@ -547,10 +792,41 @@ fun MultiplayerLobbyScreen(
                                     )
                                 }
                             }
+                        } else if (roomState.isOwner && roomState.transportType == RoomTransportType.BLUETOOTH_CLASSIC) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(themeColors.accentSoft)
+                                    .border(1.dp, themeColors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                                            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+                                        }
+                                        runCatching { discoverableLauncher.launch(intent) }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = themeColors.accentContent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Hacer visible",
+                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                        color = themeColors.accentContent
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    if (roomState.isOwner && showQrExpanded && qrBitmap != null) {
+                    if (roomState.isOwner && isWifiRoom && showQrExpanded && qrBitmap != null) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -575,6 +851,18 @@ fun MultiplayerLobbyScreen(
                                 textAlign = TextAlign.Center
                             )
                         }
+                    } else if (roomState.isOwner && roomState.transportType == RoomTransportType.NEARBY) {
+                        Text(
+                            text = "Tus amigos solo deben elegir 'Nearby' y pulsar 'Buscar salas cercanas' para ver Sala ${roomState.roomCode}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = themeColors.textMuted
+                        )
+                    } else if (roomState.isOwner && roomState.transportType == RoomTransportType.BLUETOOTH_CLASSIC) {
+                        Text(
+                            text = "Tus amigos deben elegir 'Bluetooth' y tocar tu dispositivo (${roomState.hostIp.ifBlank { "este celular" }}). Si no están vinculados, pulsa 'Hacer visible'.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = themeColors.textMuted
+                        )
                     }
                 }
             }
@@ -911,6 +1199,146 @@ private fun LobbyGameLaunchCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+private fun requiredPermissionsForTransport(transport: RoomTransportType): List<String> = when (transport) {
+    RoomTransportType.WIFI_QR -> emptyList()
+    RoomTransportType.NEARBY -> buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+    RoomTransportType.BLUETOOTH_CLASSIC -> buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+}
+
+@Composable
+private fun DiscoveredEndpointsSection(
+    endpoints: List<DiscoveredEndpoint>,
+    isSearching: Boolean,
+    emptyMessage: String,
+    icon: ImageVector,
+    onSelect: (DiscoveredEndpoint) -> Unit
+) {
+    val themeColors = PreviaTheme.colors
+    if (endpoints.isEmpty()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(themeColors.buttonSurface)
+                .border(1.dp, themeColors.cardBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isSearching) {
+                CircularProgressIndicator(
+                    color = themeColors.accent,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = emptyMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = themeColors.textMuted
+            )
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isSearching) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = themeColors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Buscando más dispositivos...",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                        color = themeColors.textMuted
+                    )
+                }
+            }
+            endpoints.forEach { ep ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(themeColors.buttonSurface)
+                        .border(1.dp, themeColors.cardBorder, RoundedCornerShape(14.dp))
+                        .clickable { onSelect(ep) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(themeColors.accentSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = themeColors.accentContent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ep.name,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = themeColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (ep.subtitle.isNotBlank()) {
+                            Text(
+                                text = ep.subtitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp
+                                ),
+                                color = themeColors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Unirse",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = themeColors.accentContent
+                    )
+                }
+            }
         }
     }
 }

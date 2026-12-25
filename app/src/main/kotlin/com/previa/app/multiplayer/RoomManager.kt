@@ -29,10 +29,28 @@ object RoomManager {
     private val _state = MutableStateFlow(RoomState())
     val state: StateFlow<RoomState> = _state.asStateFlow()
 
+    private val _discoveredEndpoints = MutableStateFlow<List<DiscoveredEndpoint>>(emptyList())
+    val discoveredEndpoints: StateFlow<List<DiscoveredEndpoint>> = _discoveredEndpoints.asStateFlow()
+
+    private val _isDiscovering = MutableStateFlow(false)
+    val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
+
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var hostStartJob: Job? = null
     private var hostShuffleJob: Job? = null
-    private var wifiTransport: WifiRoomTransport? = null
+    private var activeTransport: RoomTransport? = null
+    private var discoveryNearbyTransport: NearbyRoomTransport? = null
+    private var discoveryBtTransport: BluetoothRoomTransport? = null
+
+    private fun closeActiveTransport() {
+        val current = activeTransport
+        activeTransport = null
+        when (current) {
+            is WifiRoomTransport -> current.destroy()
+            is BluetoothRoomTransport -> current.destroy()
+            else -> current?.close()
+        }
+    }
 
     // Estado secreto de Adivina Quién mantenido únicamente en el host
     private val hostGwSubmissions = mutableMapOf<String, String>()
@@ -120,7 +138,7 @@ object RoomManager {
                 return@launch
             }
 
-            wifiTransport = transport
+            activeTransport = transport
             val initialValues = if (diceType.isPercentilePair) listOf(0, 0, 0) else List(3) { diceType.sides }
 
             _state.value = RoomState(
@@ -170,7 +188,7 @@ object RoomManager {
             .filter { it.isNotEmpty() }
             .distinct()
         val transport = WifiRoomTransport()
-        wifiTransport = transport
+        activeTransport = transport
 
         _state.value = RoomState(
             isActive = false,
@@ -228,9 +246,334 @@ object RoomManager {
         hostShuffleJob = null
         hostGwSubmissions.clear()
         hostGwBlocked.clear()
-        wifiTransport?.destroy()
-        wifiTransport = null
+        stopDiscovery()
+        closeActiveTransport()
         _state.value = RoomState()
+    }
+
+    // --- Descubrimiento (Google Nearby y Bluetooth clásico) ---
+
+    fun stopDiscovery() {
+        discoveryNearbyTransport?.stopDiscovery()
+        discoveryNearbyTransport?.close()
+        discoveryNearbyTransport = null
+        discoveryBtTransport?.destroy()
+        discoveryBtTransport = null
+        _isDiscovering.value = false
+    }
+
+    fun startNearbyDiscovery(context: Context) {
+        stopDiscovery()
+        _discoveredEndpoints.value = emptyList()
+        clearError()
+        val nearby = NearbyRoomTransport(context)
+        discoveryNearbyTransport = nearby
+        _isDiscovering.value = true
+        nearby.startDiscovery(
+            onEndpointFound = { endpoint ->
+                _discoveredEndpoints.update { list ->
+                    (list.filterNot { it.id == endpoint.id } + endpoint)
+                }
+            },
+            onEndpointLost = { endpointId ->
+                _discoveredEndpoints.update { list ->
+                    list.filterNot { it.id == endpointId }
+                }
+            },
+            onError = { err ->
+                _isDiscovering.value = false
+                _state.update { it.copy(errorMessage = err) }
+            }
+        )
+    }
+
+    fun startBluetoothScan(context: Context) {
+        stopDiscovery()
+        clearError()
+        val bt = BluetoothRoomTransport(context)
+        discoveryBtTransport = bt
+        val bonded = bt.getBondedEndpoints()
+        _discoveredEndpoints.value = bonded
+        _isDiscovering.value = true
+        bt.startScan(
+            onDeviceFound = { endpoint ->
+                _discoveredEndpoints.update { list ->
+                    if (list.any { it.id == endpoint.id }) list else list + endpoint
+                }
+            },
+            onScanFinished = {
+                _isDiscovering.value = false
+            },
+            onError = { err ->
+                _isDiscovering.value = false
+                _state.update { it.copy(errorMessage = err) }
+            }
+        )
+    }
+
+    // --- Crear / Unirse por Google Nearby ---
+
+    fun createNearbyRoom(
+        context: Context,
+        ownerName: String,
+        ownerAppearance: DiceAppearanceState,
+        diceType: DiceType,
+        diceCount: Int,
+        rulesState: DiceRulesState
+    ) {
+        leaveRoom()
+        val cleanName = ownerName.trim().ifBlank { "Anfitrión" }
+        val ownerId = "host-${UUID.randomUUID().toString().take(6)}"
+        val roomCode = generateRoomCode()
+        val transport = NearbyRoomTransport(context)
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = true,
+            transportType = RoomTransportType.NEARBY,
+            roomCode = roomCode,
+            localPlayerId = ownerId,
+            localPlayerName = cleanName,
+            statusMessage = "Anunciando sala por Google Nearby..."
+        )
+
+        val initialValues = if (diceType.isPercentilePair) listOf(0, 0, 0) else List(3) { diceType.sides }
+        transport.startHost(
+            roomCode = roomCode,
+            ownerName = cleanName,
+            listener = object : RoomTransport.HostListener {
+                override fun onClientConnected(clientId: String) = Unit
+                override fun onClientMessage(clientId: String, message: JSONObject) {
+                    handleHostIncomingMessage(clientId, message)
+                }
+                override fun onClientDisconnected(clientId: String) {
+                    handleClientLeft(clientId)
+                }
+                override fun onHostError(message: String) {
+                    _state.update { it.copy(errorMessage = message) }
+                }
+            },
+            onStarted = {
+                _state.value = RoomState(
+                    isActive = true,
+                    isConnecting = false,
+                    isOwner = true,
+                    transportType = RoomTransportType.NEARBY,
+                    roomCode = roomCode,
+                    localPlayerId = ownerId,
+                    localPlayerName = cleanName,
+                    players = listOf(
+                        RoomPlayer(
+                            id = ownerId,
+                            name = cleanName,
+                            isOwner = true,
+                            diceAppearance = ownerAppearance
+                        )
+                    ),
+                    activeScreen = PreviaScreen.MultiplayerLobby,
+                    diceState = RoomDiceState(
+                        diceType = diceType,
+                        diceCount = diceCount,
+                        rulesState = rulesState,
+                        turnIndex = 0,
+                        showRosterFirst = true,
+                        lastValues = initialValues
+                    ),
+                    statusMessage = "Sala visible por Google Nearby"
+                )
+            },
+            onFailed = { err ->
+                closeActiveTransport()
+                _state.value = RoomState(errorMessage = err)
+            }
+        )
+    }
+
+    fun joinNearbyRoom(
+        context: Context,
+        endpoint: DiscoveredEndpoint,
+        playerName: String,
+        appearance: DiceAppearanceState
+    ) {
+        leaveRoom()
+        val cleanName = playerName.trim().ifBlank { "Jugador" }
+        val transport = NearbyRoomTransport(context)
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = false,
+            transportType = RoomTransportType.NEARBY,
+            roomCode = endpoint.roomCode,
+            localPlayerName = cleanName,
+            statusMessage = "Conectando por Nearby a ${endpoint.name}..."
+        )
+
+        transport.connectToEndpoint(
+            localPlayerName = cleanName,
+            endpointId = endpoint.id,
+            listener = object : RoomTransport.ClientListener {
+                override fun onConnected() {
+                    val joinMsg = JSONObject().apply {
+                        put("type", "JOIN")
+                        put("name", cleanName)
+                        put("roomCode", endpoint.roomCode)
+                        put("appearance", RoomJsonCodec.encodeAppearance(appearance))
+                    }
+                    transport.sendToHost(joinMsg)
+                }
+
+                override fun onServerMessage(message: JSONObject) {
+                    handleClientIncomingMessage(message)
+                }
+
+                override fun onDisconnected(reason: String?) {
+                    _state.update { cur ->
+                        if (!cur.isActive && !cur.isConnecting) cur
+                        else RoomState(errorMessage = reason ?: "Se perdió la conexión Nearby.")
+                    }
+                }
+
+                override fun onClientError(message: String) {
+                    _state.value = RoomState(errorMessage = message)
+                }
+            }
+        )
+    }
+
+    // --- Crear / Unirse por Bluetooth clásico (RFCOMM) ---
+
+    fun createBluetoothRoom(
+        context: Context,
+        ownerName: String,
+        ownerAppearance: DiceAppearanceState,
+        diceType: DiceType,
+        diceCount: Int,
+        rulesState: DiceRulesState
+    ) {
+        leaveRoom()
+        val cleanName = ownerName.trim().ifBlank { "Anfitrión" }
+        val ownerId = "host-${UUID.randomUUID().toString().take(6)}"
+        val roomCode = generateRoomCode()
+        val transport = BluetoothRoomTransport(context)
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = true,
+            transportType = RoomTransportType.BLUETOOTH_CLASSIC,
+            roomCode = roomCode,
+            localPlayerId = ownerId,
+            localPlayerName = cleanName,
+            statusMessage = "Abriendo sala Bluetooth clásico..."
+        )
+
+        val initialValues = if (diceType.isPercentilePair) listOf(0, 0, 0) else List(3) { diceType.sides }
+        transport.startHost(
+            listener = object : RoomTransport.HostListener {
+                override fun onClientConnected(clientId: String) = Unit
+                override fun onClientMessage(clientId: String, message: JSONObject) {
+                    handleHostIncomingMessage(clientId, message)
+                }
+                override fun onClientDisconnected(clientId: String) {
+                    handleClientLeft(clientId)
+                }
+                override fun onHostError(message: String) {
+                    _state.update { it.copy(errorMessage = message) }
+                }
+            },
+            onStarted = { btDeviceName ->
+                _state.value = RoomState(
+                    isActive = true,
+                    isConnecting = false,
+                    isOwner = true,
+                    transportType = RoomTransportType.BLUETOOTH_CLASSIC,
+                    roomCode = roomCode,
+                    hostIp = btDeviceName,
+                    localPlayerId = ownerId,
+                    localPlayerName = cleanName,
+                    players = listOf(
+                        RoomPlayer(
+                            id = ownerId,
+                            name = cleanName,
+                            isOwner = true,
+                            diceAppearance = ownerAppearance
+                        )
+                    ),
+                    activeScreen = PreviaScreen.MultiplayerLobby,
+                    diceState = RoomDiceState(
+                        diceType = diceType,
+                        diceCount = diceCount,
+                        rulesState = rulesState,
+                        turnIndex = 0,
+                        showRosterFirst = true,
+                        lastValues = initialValues
+                    ),
+                    statusMessage = "Sala Bluetooth abierta ($btDeviceName)"
+                )
+            },
+            onFailed = { err ->
+                closeActiveTransport()
+                _state.value = RoomState(errorMessage = err)
+            }
+        )
+    }
+
+    fun joinBluetoothRoom(
+        context: Context,
+        endpoint: DiscoveredEndpoint,
+        playerName: String,
+        appearance: DiceAppearanceState
+    ) {
+        leaveRoom()
+        val cleanName = playerName.trim().ifBlank { "Jugador" }
+        val transport = BluetoothRoomTransport(context)
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = false,
+            transportType = RoomTransportType.BLUETOOTH_CLASSIC,
+            roomCode = "",
+            hostIp = endpoint.name,
+            localPlayerName = cleanName,
+            statusMessage = "Conectando por Bluetooth a ${endpoint.name}..."
+        )
+
+        transport.connectToDevice(
+            macAddress = endpoint.id,
+            listener = object : RoomTransport.ClientListener {
+                override fun onConnected() {
+                    val joinMsg = JSONObject().apply {
+                        put("type", "JOIN")
+                        put("name", cleanName)
+                        put("roomCode", "")
+                        put("appearance", RoomJsonCodec.encodeAppearance(appearance))
+                    }
+                    transport.sendToHost(joinMsg)
+                }
+
+                override fun onServerMessage(message: JSONObject) {
+                    handleClientIncomingMessage(message)
+                }
+
+                override fun onDisconnected(reason: String?) {
+                    _state.update { cur ->
+                        if (!cur.isActive && !cur.isConnecting) cur
+                        else RoomState(errorMessage = reason ?: "Se perdió la conexión Bluetooth.")
+                    }
+                }
+
+                override fun onClientError(message: String) {
+                    _state.value = RoomState(errorMessage = message)
+                }
+            }
+        )
     }
 
     // --- Acciones del Owner ---
@@ -257,14 +600,14 @@ object RoomManager {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner || playerId == cur.localPlayerId) return
 
-        wifiTransport?.sendToClient(
+        activeTransport?.sendToClient(
             playerId,
             JSONObject().apply {
                 put("type", "KICK")
                 put("reason", "El anfitrión te expulsó de la sala.")
             }
         )
-        wifiTransport?.disconnectClient(playerId)
+        activeTransport?.disconnectClient(playerId)
         handleClientLeft(playerId)
     }
 
@@ -427,7 +770,7 @@ object RoomManager {
             }
             broadcastCurrentState()
         } else {
-            wifiTransport?.sendToHost(
+            activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "UPDATE_APPEARANCE")
                     put("appearance", RoomJsonCodec.encodeAppearance(appearance))
@@ -443,7 +786,7 @@ object RoomManager {
         if (cur.isOwner) {
             performAuthoritativeDiceRoll(cur.localPlayerId)
         } else {
-            wifiTransport?.sendToHost(
+            activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "ROLL_REQUEST")
                 }
@@ -507,7 +850,7 @@ object RoomManager {
             handleHostGuessWhoSubmit(cur.localPlayerId, trimmed)
         } else {
             clearGuessWhoLocalError()
-            wifiTransport?.sendToHost(
+            activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "GW_SUBMIT_PROMPT")
                     put("prompt", trimmed)
@@ -522,7 +865,7 @@ object RoomManager {
         if (cur.isOwner) {
             handleHostGuessWhoReady(cur.localPlayerId, ready)
         } else {
-            wifiTransport?.sendToHost(
+            activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "GW_TOGGLE_READY")
                     put("ready", ready)
@@ -562,7 +905,7 @@ object RoomManager {
         if (cur.isOwner) {
             handleHostGuessWhoReveal(cur.localPlayerId)
         } else {
-            wifiTransport?.sendToHost(JSONObject().apply { put("type", "GW_REVEAL_TURN") })
+            activeTransport?.sendToHost(JSONObject().apply { put("type", "GW_REVEAL_TURN") })
         }
     }
 
@@ -574,7 +917,7 @@ object RoomManager {
         if (cur.isOwner) {
             handleHostGuessWhoFinishTurn(cur.localPlayerId, guessed)
         } else {
-            wifiTransport?.sendToHost(
+            activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "GW_FINISH_TURN")
                     put("guessed", guessed)
@@ -591,7 +934,7 @@ object RoomManager {
         if (cur.isOwner) {
             handleHostGuessWhoNextTurn(cur.localPlayerId)
         } else {
-            wifiTransport?.sendToHost(JSONObject().apply { put("type", "GW_NEXT_TURN") })
+            activeTransport?.sendToHost(JSONObject().apply { put("type", "GW_NEXT_TURN") })
         }
     }
 
@@ -621,14 +964,14 @@ object RoomManager {
                 val cur = _state.value
                 val sentCode = msg.optString("roomCode", "").trim().uppercase()
                 if (sentCode.isNotEmpty() && sentCode != cur.roomCode) {
-                    wifiTransport?.sendToClient(
+                    activeTransport?.sendToClient(
                         clientId,
                         JSONObject().apply {
                             put("type", "KICK")
                             put("reason", "Código de sala incorrecto.")
                         }
                     )
-                    wifiTransport?.disconnectClient(clientId)
+                    activeTransport?.disconnectClient(clientId)
                     return
                 }
                 val rawName = msg.optString("name", "Jugador").trim().ifBlank { "Jugador" }
@@ -649,7 +992,7 @@ object RoomManager {
                 _state.update { st ->
                     st.copy(players = st.players.filterNot { it.id == clientId } + newPlayer)
                 }
-                wifiTransport?.sendToClient(
+                activeTransport?.sendToClient(
                     clientId,
                     JSONObject().apply {
                         put("type", "WELCOME")
@@ -708,7 +1051,7 @@ object RoomManager {
                 st.copy(guessWhoState = st.guessWhoState.copy(localSubmitError = message))
             }
         } else {
-            wifiTransport?.sendToClient(
+            activeTransport?.sendToClient(
                 playerId,
                 JSONObject().apply {
                     put("type", "GW_SUBMIT_ERROR")
@@ -1074,7 +1417,7 @@ object RoomManager {
     private fun broadcastCurrentState() {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
-        wifiTransport?.broadcast(RoomJsonCodec.encodeRoomSnapshot(cur))
+        activeTransport?.broadcast(RoomJsonCodec.encodeRoomSnapshot(cur))
     }
 
     // --- Lógica interna del Cliente ---
@@ -1106,8 +1449,7 @@ object RoomManager {
 
             "KICK" -> {
                 val reason = msg.optString("reason", "Fuiste desconectado de la sala.")
-                wifiTransport?.destroy()
-                wifiTransport = null
+                closeActiveTransport()
                 _state.value = RoomState(errorMessage = reason)
             }
         }
