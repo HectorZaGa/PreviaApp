@@ -68,6 +68,7 @@ import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
 import com.previa.app.gl.BabylonDiceLoader
+import com.previa.app.multiplayer.RoomKeepAliveService
 import com.previa.app.multiplayer.RoomManager
 import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
@@ -257,6 +258,15 @@ private fun PreviaRootApp(
         }
     }
 
+    // Mantener viva la sala multiplayer al minimizar la app (Foreground Service + WifiLock)
+    LaunchedEffect(roomState.isActive, roomState.roomCode, roomState.isOwner) {
+        if (roomState.isActive) {
+            RoomKeepAliveService.start(context, roomState.roomCode, roomState.isOwner)
+        } else {
+            RoomKeepAliveService.stop(context)
+        }
+    }
+
     // Pre-calentar en segundo plano solo lo necesario para el dado activo (sin bloquear la primera tirada)
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
@@ -432,6 +442,11 @@ private fun PreviaRootApp(
                                     DiceAppearanceRepository.save(context, updatedAppearance)
                                     if (roomState.isActive) {
                                         RoomManager.updateMyDiceAppearance(updatedAppearance)
+                                    }
+                                },
+                                onRoomPlayerAppearanceChanged = { targetPlayerId, updatedAppearance ->
+                                    if (roomState.isActive) {
+                                        RoomManager.updateMyDiceAppearance(updatedAppearance, targetPlayerId = targetPlayerId)
                                     }
                                 },
                                 onRecentColorAdded = { hex ->

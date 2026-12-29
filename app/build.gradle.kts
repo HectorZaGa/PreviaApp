@@ -9,6 +9,21 @@ val previaVersionName = rootProject.extra["previaVersionName"] as String
 val previaPreReleaseSuffix = rootProject.extra["previaPreReleaseSuffix"] as String
 val previaBuildId = rootProject.extra["previaBuildId"] as String
 
+val workerUrlFile = rootProject.file("worker/worker-url.json")
+val relayWsUrlFromWorkerFile: String? = if (workerUrlFile.exists()) {
+    Regex(""""wsUrl"\s*:\s*"([^"]+)"""")
+        .find(workerUrlFile.readText(Charsets.UTF_8))
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+} else {
+    null
+}
+val previaRelayWsUrl = (System.getenv("PREVIA_RELAY_WS_URL")?.trim()?.takeIf { it.isNotEmpty() })
+    ?: relayWsUrlFromWorkerFile
+    ?: "wss://previa-app.hectorzaga96-aef.workers.dev"
+
 android {
     namespace = "com.previa.app"
     compileSdk = 35
@@ -22,6 +37,7 @@ android {
 
         buildConfigField("String", "BUILD_ID", "\"$previaBuildId\"")
         buildConfigField("String", "BASE_VERSION_NAME", "\"$previaVersionName\"")
+        buildConfigField("String", "RELAY_WS_URL", "\"$previaRelayWsUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -122,6 +138,7 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.play.services.code.scanner)
     implementation(libs.play.services.nearby)
+    implementation(libs.okhttp)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

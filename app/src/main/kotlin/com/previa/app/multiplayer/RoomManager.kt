@@ -38,6 +38,7 @@ object RoomManager {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var hostStartJob: Job? = null
     private var hostShuffleJob: Job? = null
+    private var qrAutoJoinJob: Job? = null
     private var activeTransport: RoomTransport? = null
     private var discoveryNearbyTransport: NearbyRoomTransport? = null
     private var discoveryBtTransport: BluetoothRoomTransport? = null
@@ -48,6 +49,7 @@ object RoomManager {
         when (current) {
             is WifiRoomTransport -> current.destroy()
             is BluetoothRoomTransport -> current.destroy()
+            is OnlineRoomTransport -> current.destroy()
             else -> current?.close()
         }
     }
@@ -244,6 +246,8 @@ object RoomManager {
         hostStartJob = null
         hostShuffleJob?.cancel()
         hostShuffleJob = null
+        qrAutoJoinJob?.cancel()
+        qrAutoJoinJob = null
         hostGwSubmissions.clear()
         hostGwBlocked.clear()
         stopDiscovery()
@@ -576,6 +580,294 @@ object RoomManager {
         )
     }
 
+    // --- Crear / Unirse por Online (4G/5G — Cloudflare Workers WebSocket) ---
+
+    fun createOnlineRoom(
+        ownerName: String,
+        ownerAppearance: DiceAppearanceState,
+        diceType: DiceType,
+        diceCount: Int,
+        rulesState: DiceRulesState
+    ) {
+        leaveRoom()
+        val cleanName = ownerName.trim().ifBlank { "Anfitrión" }
+        val ownerId = "host-${UUID.randomUUID().toString().take(6)}"
+        val roomCode = generateRoomCode()
+        val transport = OnlineRoomTransport()
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = true,
+            transportType = RoomTransportType.ONLINE,
+            roomCode = roomCode,
+            localPlayerId = ownerId,
+            localPlayerName = cleanName,
+            statusMessage = "Creando sala Online ($roomCode)..."
+        )
+
+        val initialValues = if (diceType.isPercentilePair) listOf(0, 0, 0) else List(3) { diceType.sides }
+        transport.startHost(
+            roomCode = roomCode,
+            listener = object : RoomTransport.HostListener {
+                override fun onClientConnected(clientId: String) = Unit
+                override fun onClientMessage(clientId: String, message: JSONObject) {
+                    handleHostIncomingMessage(clientId, message)
+                }
+                override fun onClientDisconnected(clientId: String) {
+                    handleClientLeft(clientId)
+                }
+                override fun onHostError(message: String) {
+                    _state.update { it.copy(errorMessage = message) }
+                }
+            },
+            onStarted = {
+                _state.value = RoomState(
+                    isActive = true,
+                    isConnecting = false,
+                    isOwner = true,
+                    transportType = RoomTransportType.ONLINE,
+                    roomCode = roomCode,
+                    localPlayerId = ownerId,
+                    localPlayerName = cleanName,
+                    players = listOf(
+                        RoomPlayer(
+                            id = ownerId,
+                            name = cleanName,
+                            isOwner = true,
+                            diceAppearance = ownerAppearance
+                        )
+                    ),
+                    activeScreen = PreviaScreen.MultiplayerLobby,
+                    diceState = RoomDiceState(
+                        diceType = diceType,
+                        diceCount = diceCount,
+                        rulesState = rulesState,
+                        turnIndex = 0,
+                        showRosterFirst = true,
+                        lastValues = initialValues
+                    ),
+                    statusMessage = "Sala Online activa (4G/5G)"
+                )
+            },
+            onFailed = { err ->
+                closeActiveTransport()
+                _state.value = RoomState(errorMessage = err)
+            }
+        )
+    }
+
+    fun joinOnlineRoom(
+        roomCode: String,
+        playerName: String,
+        appearance: DiceAppearanceState
+    ) {
+        val cleanCode = roomCode.trim().uppercase()
+        if (cleanCode.length < 3) {
+            _state.update { it.copy(errorMessage = "Ingresa un código de sala válido.") }
+            return
+        }
+        leaveRoom()
+        val cleanName = playerName.trim().ifBlank { "Jugador" }
+        val transport = OnlineRoomTransport()
+        activeTransport = transport
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = false,
+            transportType = RoomTransportType.ONLINE,
+            roomCode = cleanCode,
+            localPlayerName = cleanName,
+            statusMessage = "Conectando a la sala Online $cleanCode..."
+        )
+
+        transport.connectToRoom(
+            roomCode = cleanCode,
+            listener = object : RoomTransport.ClientListener {
+                override fun onConnected() {
+                    val joinMsg = JSONObject().apply {
+                        put("type", "JOIN")
+                        put("name", cleanName)
+                        put("roomCode", cleanCode)
+                        put("appearance", RoomJsonCodec.encodeAppearance(appearance))
+                    }
+                    transport.sendToHost(joinMsg)
+                }
+
+                override fun onServerMessage(message: JSONObject) {
+                    handleClientIncomingMessage(message)
+                }
+
+                override fun onDisconnected(reason: String?) {
+                    _state.update { cur ->
+                        if (!cur.isActive && !cur.isConnecting) cur
+                        else RoomState(errorMessage = reason ?: "Se perdió la conexión con la sala Online.")
+                    }
+                }
+
+                override fun onClientError(message: String) {
+                    _state.value = RoomState(errorMessage = message)
+                }
+            }
+        )
+    }
+
+    // --- Auto-conexión por QR Universal para Nearby y Bluetooth ---
+
+    fun joinNearbyByCode(
+        context: Context,
+        roomCode: String,
+        playerName: String,
+        appearance: DiceAppearanceState
+    ) {
+        val targetCode = roomCode.trim().uppercase()
+        if (targetCode.isEmpty()) return
+        leaveRoom()
+        val cleanName = playerName.trim().ifBlank { "Jugador" }
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = false,
+            transportType = RoomTransportType.NEARBY,
+            roomCode = targetCode,
+            localPlayerName = cleanName,
+            statusMessage = "Buscando sala Nearby $targetCode..."
+        )
+
+        val nearby = NearbyRoomTransport(context)
+        discoveryNearbyTransport = nearby
+        var matched = false
+
+        nearby.startDiscovery(
+            onEndpointFound = { endpoint ->
+                if (!matched && endpoint.roomCode.equals(targetCode, ignoreCase = true)) {
+                    matched = true
+                    qrAutoJoinJob?.cancel()
+                    qrAutoJoinJob = null
+                    stopDiscovery()
+                    joinNearbyRoom(
+                        context = context,
+                        endpoint = endpoint,
+                        playerName = cleanName,
+                        appearance = appearance
+                    )
+                }
+            },
+            onEndpointLost = {},
+            onError = { err ->
+                if (!matched) {
+                    stopDiscovery()
+                    _state.value = RoomState(errorMessage = err)
+                }
+            }
+        )
+
+        qrAutoJoinJob = ioScope.launch {
+            delay(15_000L)
+            if (isActive && !matched) {
+                stopDiscovery()
+                _state.value = RoomState(
+                    errorMessage = "No se encontró la sala Nearby $targetCode cerca de ti. Verifica que el anfitrión siga con la sala abierta y ambos tengan Bluetooth/Wi-Fi activos."
+                )
+            }
+        }
+    }
+
+    fun joinBluetoothByName(
+        context: Context,
+        btDeviceName: String,
+        roomCode: String,
+        playerName: String,
+        appearance: DiceAppearanceState
+    ) {
+        val targetName = btDeviceName.trim()
+        leaveRoom()
+        val cleanName = playerName.trim().ifBlank { "Jugador" }
+
+        val bt = BluetoothRoomTransport(context)
+        val bondedMatch = if (targetName.isNotEmpty()) {
+            bt.getBondedEndpoints().firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+        } else null
+
+        if (bondedMatch != null) {
+            bt.destroy()
+            joinBluetoothRoom(
+                context = context,
+                endpoint = bondedMatch,
+                playerName = cleanName,
+                appearance = appearance
+            )
+            return
+        }
+
+        _state.value = RoomState(
+            isActive = false,
+            isConnecting = true,
+            isOwner = false,
+            transportType = RoomTransportType.BLUETOOTH_CLASSIC,
+            roomCode = roomCode.trim().uppercase(),
+            hostIp = targetName,
+            localPlayerName = cleanName,
+            statusMessage = if (targetName.isNotEmpty()) {
+                "Buscando dispositivo Bluetooth \"$targetName\"..."
+            } else {
+                "Buscando sala Bluetooth cercana..."
+            }
+        )
+
+        discoveryBtTransport = bt
+        var matched = false
+
+        bt.startScan(
+            onDeviceFound = { endpoint ->
+                val matchesName = targetName.isNotEmpty() && endpoint.name.equals(targetName, ignoreCase = true)
+                if (!matched && matchesName) {
+                    matched = true
+                    qrAutoJoinJob?.cancel()
+                    qrAutoJoinJob = null
+                    stopDiscovery()
+                    joinBluetoothRoom(
+                        context = context,
+                        endpoint = endpoint,
+                        playerName = cleanName,
+                        appearance = appearance
+                    )
+                }
+            },
+            onScanFinished = {
+                if (!matched) {
+                    qrAutoJoinJob?.cancel()
+                    qrAutoJoinJob = null
+                    stopDiscovery()
+                    _state.value = RoomState(
+                        errorMessage = "No se encontró el dispositivo Bluetooth \"$targetName\". Pídele al anfitrión que pulse 'Hacer visible' o vinculen ambos celulares primero."
+                    )
+                }
+            },
+            onError = { err ->
+                if (!matched) {
+                    qrAutoJoinJob?.cancel()
+                    qrAutoJoinJob = null
+                    stopDiscovery()
+                    _state.value = RoomState(errorMessage = err)
+                }
+            }
+        )
+
+        qrAutoJoinJob = ioScope.launch {
+            delay(15_000L)
+            if (isActive && !matched) {
+                stopDiscovery()
+                _state.value = RoomState(
+                    errorMessage = "No se encontró el dispositivo Bluetooth \"$targetName\". Pídele al anfitrión que pulse 'Hacer visible' e inténtalo de nuevo."
+                )
+            }
+        }
+    }
+
     // --- Acciones del Owner ---
 
     fun reorderPlayer(fromIndex: Int, toIndex: Int) {
@@ -599,16 +891,47 @@ object RoomManager {
     fun kickPlayer(playerId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner || playerId == cur.localPlayerId) return
+        val target = cur.players.firstOrNull { it.id == playerId } ?: return
 
-        activeTransport?.sendToClient(
-            playerId,
-            JSONObject().apply {
-                put("type", "KICK")
-                put("reason", "El anfitrión te expulsó de la sala.")
-            }
-        )
-        activeTransport?.disconnectClient(playerId)
-        handleClientLeft(playerId)
+        if (target.deviceId == cur.localPlayerId) {
+            removePlayerOnHost(playerId)
+            return
+        }
+
+        val remainingOnDevice = cur.players.count { it.deviceId == target.deviceId && it.id != playerId }
+        if (target.isDevicePrimary || remainingOnDevice == 0) {
+            activeTransport?.sendToClient(
+                target.deviceId,
+                JSONObject().apply {
+                    put("type", "KICK")
+                    put("reason", "El anfitrión te expulsó de la sala.")
+                }
+            )
+            activeTransport?.disconnectClient(target.deviceId)
+            handleClientLeft(target.deviceId)
+        } else {
+            removePlayerOnHost(playerId)
+        }
+    }
+
+    private fun removePlayerOnHost(playerId: String) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        hostGwSubmissions.remove(playerId)
+        hostGwBlocked.remove(playerId)
+        val remaining = cur.players.filterNot { it.id == playerId }
+        val nextTurn = if (remaining.isEmpty()) 0 else cur.diceState.turnIndex.mod(remaining.size)
+        _state.update { st ->
+            st.copy(
+                players = remaining,
+                diceState = st.diceState.copy(turnIndex = nextTurn),
+                guessWhoState = st.guessWhoState.copy(
+                    submittedPlayerIds = st.guessWhoState.submittedPlayerIds - playerId,
+                    readyPlayerIds = st.guessWhoState.readyPlayerIds - playerId
+                )
+            )
+        }
+        broadcastCurrentState()
     }
 
     fun launchGame(screen: PreviaScreen) {
@@ -756,15 +1079,55 @@ object RoomManager {
 
     // --- Acciones de cualquier jugador (Owner o Invitado) ---
 
-    fun updateMyDiceAppearance(appearance: DiceAppearanceState) {
+    fun addLocalPlayer(name: String, appearance: DiceAppearanceState) {
         val cur = _state.value
         if (!cur.isActive) return
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+
+        if (cur.isOwner) {
+            handleHostAddLocalPlayer(cur.localPlayerId, cleanName, appearance)
+        } else {
+            activeTransport?.sendToHost(
+                JSONObject().apply {
+                    put("type", "ADD_LOCAL_PLAYER")
+                    put("name", cleanName)
+                    put("appearance", RoomJsonCodec.encodeAppearance(appearance))
+                }
+            )
+        }
+    }
+
+    fun removeLocalPlayer(playerId: String) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val target = cur.players.firstOrNull { it.id == playerId } ?: return
+        if (target.deviceId != cur.localPlayerId || target.isDevicePrimary) return
+
+        if (cur.isOwner) {
+            removePlayerOnHost(playerId)
+        } else {
+            activeTransport?.sendToHost(
+                JSONObject().apply {
+                    put("type", "REMOVE_LOCAL_PLAYER")
+                    put("playerId", playerId)
+                }
+            )
+        }
+    }
+
+    fun updateMyDiceAppearance(appearance: DiceAppearanceState, targetPlayerId: String? = null) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        val resolvedId = targetPlayerId?.takeIf { it.isNotBlank() } ?: cur.localPlayerId
 
         if (cur.isOwner) {
             _state.update { st ->
                 st.copy(
                     players = st.players.map { p ->
-                        if (p.id == st.localPlayerId) p.copy(diceAppearance = appearance) else p
+                        if (p.id == resolvedId && p.deviceId == st.localPlayerId) {
+                            p.copy(diceAppearance = appearance)
+                        } else p
                     }
                 )
             }
@@ -773,6 +1136,7 @@ object RoomManager {
             activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "UPDATE_APPEARANCE")
+                    put("playerId", resolvedId)
                     put("appearance", RoomJsonCodec.encodeAppearance(appearance))
                 }
             )
@@ -836,9 +1200,10 @@ object RoomManager {
         }
     }
 
-    fun submitGuessWhoPrompt(prompt: String) {
+    fun submitGuessWhoPrompt(prompt: String, playerId: String? = null) {
         val cur = _state.value
         if (!cur.isActive) return
+        val resolvedId = playerId?.takeIf { it.isNotBlank() } ?: cur.localPlayerId
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) {
             _state.update { st ->
@@ -847,27 +1212,30 @@ object RoomManager {
             return
         }
         if (cur.isOwner) {
-            handleHostGuessWhoSubmit(cur.localPlayerId, trimmed)
+            handleHostGuessWhoSubmit(cur.localPlayerId, resolvedId, trimmed)
         } else {
             clearGuessWhoLocalError()
             activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "GW_SUBMIT_PROMPT")
+                    put("playerId", resolvedId)
                     put("prompt", trimmed)
                 }
             )
         }
     }
 
-    fun toggleGuessWhoReady(ready: Boolean) {
+    fun toggleGuessWhoReady(ready: Boolean, playerId: String? = null) {
         val cur = _state.value
         if (!cur.isActive) return
+        val resolvedId = playerId?.takeIf { it.isNotBlank() } ?: cur.localPlayerId
         if (cur.isOwner) {
-            handleHostGuessWhoReady(cur.localPlayerId, ready)
+            handleHostGuessWhoReady(cur.localPlayerId, resolvedId, ready)
         } else {
             activeTransport?.sendToHost(
                 JSONObject().apply {
                     put("type", "GW_TOGGLE_READY")
+                    put("playerId", resolvedId)
                     put("ready", ready)
                 }
             )
@@ -901,7 +1269,7 @@ object RoomManager {
         val cur = _state.value
         if (!cur.isActive) return
         val active = cur.guessWhoState.activeAssignment ?: return
-        if (!cur.isOwner && active.playerId != cur.localPlayerId) return
+        if (!cur.isOwner && !cur.isPlayerOnThisDevice(active.playerId)) return
         if (cur.isOwner) {
             handleHostGuessWhoReveal(cur.localPlayerId)
         } else {
@@ -913,7 +1281,7 @@ object RoomManager {
         val cur = _state.value
         if (!cur.isActive) return
         val active = cur.guessWhoState.activeAssignment ?: return
-        if (!cur.isOwner && active.playerId != cur.localPlayerId) return
+        if (!cur.isOwner && !cur.isPlayerOnThisDevice(active.playerId)) return
         if (cur.isOwner) {
             handleHostGuessWhoFinishTurn(cur.localPlayerId, guessed)
         } else {
@@ -930,7 +1298,7 @@ object RoomManager {
         val cur = _state.value
         if (!cur.isActive) return
         val active = cur.guessWhoState.activeAssignment
-        if (!cur.isOwner && active?.playerId != cur.localPlayerId) return
+        if (!cur.isOwner && (active == null || !cur.isPlayerOnThisDevice(active.playerId))) return
         if (cur.isOwner) {
             handleHostGuessWhoNextTurn(cur.localPlayerId)
         } else {
@@ -1003,12 +1371,31 @@ object RoomManager {
                 broadcastCurrentState()
             }
 
+            "ADD_LOCAL_PLAYER" -> {
+                val rawName = msg.optString("name", "").trim()
+                val appearance = RoomJsonCodec.decodeAppearance(msg.optJSONObject("appearance"))
+                if (rawName.isNotEmpty()) {
+                    handleHostAddLocalPlayer(clientId, rawName, appearance)
+                }
+            }
+
+            "REMOVE_LOCAL_PLAYER" -> {
+                val targetId = msg.optString("playerId", "").trim()
+                val target = _state.value.players.firstOrNull { it.id == targetId }
+                if (target != null && target.deviceId == clientId && !target.isDevicePrimary) {
+                    removePlayerOnHost(targetId)
+                }
+            }
+
             "UPDATE_APPEARANCE" -> {
+                val targetId = msg.optString("playerId", "").ifBlank { clientId }
                 val appearance = RoomJsonCodec.decodeAppearance(msg.optJSONObject("appearance"))
                 _state.update { st ->
                     st.copy(
                         players = st.players.map { p ->
-                            if (p.id == clientId) p.copy(diceAppearance = appearance) else p
+                            if (p.id == targetId && p.deviceId == clientId) {
+                                p.copy(diceAppearance = appearance)
+                            } else p
                         }
                     )
                 }
@@ -1020,11 +1407,13 @@ object RoomManager {
             }
 
             "GW_SUBMIT_PROMPT" -> {
-                handleHostGuessWhoSubmit(clientId, msg.optString("prompt", ""))
+                val targetId = msg.optString("playerId", "").ifBlank { clientId }
+                handleHostGuessWhoSubmit(clientId, targetId, msg.optString("prompt", ""))
             }
 
             "GW_TOGGLE_READY" -> {
-                handleHostGuessWhoReady(clientId, msg.optBoolean("ready", false))
+                val targetId = msg.optString("playerId", "").ifBlank { clientId }
+                handleHostGuessWhoReady(clientId, targetId, msg.optBoolean("ready", false))
             }
 
             "GW_REVEAL_TURN" -> {
@@ -1041,18 +1430,45 @@ object RoomManager {
         }
     }
 
+    private fun handleHostAddLocalPlayer(
+        deviceId: String,
+        rawName: String,
+        appearance: DiceAppearanceState
+    ) {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isOwner) return
+        val existingNames = cur.players.map { it.name.lowercase() }.toSet()
+        var uniqueName = rawName.trim().ifBlank { "Jugador" }
+        var suffix = 2
+        while (uniqueName.lowercase() in existingNames) {
+            uniqueName = "${rawName.trim()} $suffix"
+            suffix += 1
+        }
+        val newPlayer = RoomPlayer(
+            id = "$deviceId-p${UUID.randomUUID().toString().take(4)}",
+            name = uniqueName,
+            isOwner = false,
+            diceAppearance = appearance,
+            deviceId = deviceId
+        )
+        _state.update { st ->
+            st.copy(players = st.players + newPlayer)
+        }
+        broadcastCurrentState()
+    }
+
     private fun normalizeGwKey(value: String): String =
         value.trim().lowercase().replace(Regex("\\s+"), " ")
 
-    private fun sendGwSubmitError(playerId: String, message: String) {
+    private fun sendGwSubmitError(deviceId: String, message: String) {
         val cur = _state.value
-        if (playerId == cur.localPlayerId) {
+        if (deviceId == cur.localPlayerId) {
             _state.update { st ->
                 st.copy(guessWhoState = st.guessWhoState.copy(localSubmitError = message))
             }
         } else {
             activeTransport?.sendToClient(
-                playerId,
+                deviceId,
                 JSONObject().apply {
                     put("type", "GW_SUBMIT_ERROR")
                     put("message", message)
@@ -1061,15 +1477,17 @@ object RoomManager {
         }
     }
 
-    private fun handleHostGuessWhoSubmit(playerId: String, rawPrompt: String) {
+    private fun handleHostGuessWhoSubmit(requesterDeviceId: String, playerId: String, rawPrompt: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
         val gw = cur.guessWhoState
         if (gw.phase != RoomGuessWhoPhase.SUBMIT_AND_READY) return
+        val targetPlayer = cur.players.firstOrNull { it.id == playerId } ?: return
+        if (targetPlayer.deviceId != requesterDeviceId) return
 
         val trimmed = rawPrompt.trim()
         if (trimmed.isEmpty()) {
-            sendGwSubmitError(playerId, "Escribe una palabra o personaje antes de enviar.")
+            sendGwSubmitError(requesterDeviceId, "Escribe una palabra o personaje antes de enviar.")
             return
         }
 
@@ -1082,7 +1500,7 @@ object RoomManager {
                 if (cur.players.size > 3) {
                     hostGwBlocked.getOrPut(playerId) { mutableSetOf() }.add(key)
                 }
-                sendGwSubmitError(playerId, "Esa opción ya fue escrita por otro jugador. Elige otra.")
+                sendGwSubmitError(requesterDeviceId, "Esa opción ya fue escrita por otro jugador. Elige otra.")
                 return
             }
         }
@@ -1093,18 +1511,20 @@ object RoomManager {
                 guessWhoState = st.guessWhoState.copy(
                     submittedPlayerIds = st.guessWhoState.submittedPlayerIds + playerId,
                     readyPlayerIds = st.guessWhoState.readyPlayerIds - playerId,
-                    localSubmitError = if (playerId == st.localPlayerId) null else st.guessWhoState.localSubmitError
+                    localSubmitError = if (requesterDeviceId == st.localPlayerId) null else st.guessWhoState.localSubmitError
                 )
             )
         }
         broadcastCurrentState()
     }
 
-    private fun handleHostGuessWhoReady(playerId: String, ready: Boolean) {
+    private fun handleHostGuessWhoReady(requesterDeviceId: String, playerId: String, ready: Boolean) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
         val gw = cur.guessWhoState
         if (gw.phase != RoomGuessWhoPhase.SUBMIT_AND_READY) return
+        val targetPlayer = cur.players.firstOrNull { it.id == playerId } ?: return
+        if (targetPlayer.deviceId != requesterDeviceId) return
         if (ready && playerId !in gw.submittedPlayerIds) return
 
         _state.update { st ->
@@ -1233,13 +1653,14 @@ object RoomManager {
         }
     }
 
-    private fun handleHostGuessWhoReveal(requesterId: String) {
+    private fun handleHostGuessWhoReveal(requesterDeviceId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
         val gw = cur.guessWhoState
         if (gw.phase != RoomGuessWhoPhase.TURN_READY) return
         val active = gw.activeAssignment ?: return
-        if (requesterId != cur.localPlayerId && requesterId != active.playerId) return
+        val activeDeviceId = cur.players.firstOrNull { it.id == active.playerId }?.deviceId ?: active.playerId
+        if (requesterDeviceId != cur.localPlayerId && requesterDeviceId != activeDeviceId) return
 
         hostGwTurnStartMs = SystemClock.elapsedRealtime()
         _state.update { st ->
@@ -1253,13 +1674,14 @@ object RoomManager {
         broadcastCurrentState()
     }
 
-    private fun handleHostGuessWhoFinishTurn(requesterId: String, guessed: Boolean) {
+    private fun handleHostGuessWhoFinishTurn(requesterDeviceId: String, guessed: Boolean) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
         val gw = cur.guessWhoState
         if (gw.phase != RoomGuessWhoPhase.TURN_ACTIVE && gw.phase != RoomGuessWhoPhase.TURN_READY) return
         val active = gw.activeAssignment ?: return
-        if (requesterId != cur.localPlayerId && requesterId != active.playerId) return
+        val activeDeviceId = cur.players.firstOrNull { it.id == active.playerId }?.deviceId ?: active.playerId
+        if (requesterDeviceId != cur.localPlayerId && requesterDeviceId != activeDeviceId) return
 
         val elapsed = if (hostGwTurnStartMs > 0L) {
             (SystemClock.elapsedRealtime() - hostGwTurnStartMs).coerceAtLeast(0L)
@@ -1317,13 +1739,14 @@ object RoomManager {
         broadcastCurrentState()
     }
 
-    private fun handleHostGuessWhoNextTurn(requesterId: String) {
+    private fun handleHostGuessWhoNextTurn(requesterDeviceId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
         val gw = cur.guessWhoState
         if (gw.phase != RoomGuessWhoPhase.OUTCOME) return
         val active = gw.activeAssignment
-        if (requesterId != cur.localPlayerId && requesterId != active?.playerId) return
+        val activeDeviceId = active?.let { a -> cur.players.firstOrNull { it.id == a.playerId }?.deviceId ?: a.playerId }
+        if (requesterDeviceId != cur.localPlayerId && requesterDeviceId != activeDeviceId) return
 
         val nextIdx = gw.currentTurnIndex + 1
         _state.update { st ->
@@ -1343,28 +1766,31 @@ object RoomManager {
     private fun handleClientLeft(clientId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner) return
-        hostGwSubmissions.remove(clientId)
-        hostGwBlocked.remove(clientId)
-        val remaining = cur.players.filterNot { it.id == clientId }
+        val removedIds = cur.players.filter { it.deviceId == clientId }.map { it.id }.toSet()
+        removedIds.forEach { pid ->
+            hostGwSubmissions.remove(pid)
+            hostGwBlocked.remove(pid)
+        }
+        val remaining = cur.players.filterNot { it.deviceId == clientId }
         val nextTurn = if (remaining.isEmpty()) 0 else cur.diceState.turnIndex.mod(remaining.size)
         _state.update { st ->
             st.copy(
                 players = remaining,
                 diceState = st.diceState.copy(turnIndex = nextTurn),
                 guessWhoState = st.guessWhoState.copy(
-                    submittedPlayerIds = st.guessWhoState.submittedPlayerIds - clientId,
-                    readyPlayerIds = st.guessWhoState.readyPlayerIds - clientId
+                    submittedPlayerIds = st.guessWhoState.submittedPlayerIds - removedIds,
+                    readyPlayerIds = st.guessWhoState.readyPlayerIds - removedIds
                 )
             )
         }
         broadcastCurrentState()
     }
 
-    private fun performAuthoritativeDiceRoll(requesterId: String) {
+    private fun performAuthoritativeDiceRoll(requesterDeviceId: String) {
         val cur = _state.value
         if (!cur.isActive || !cur.isOwner || cur.players.isEmpty()) return
         val turnPlayer = cur.currentTurnPlayer ?: return
-        if (turnPlayer.id != requesterId) return // Bloqueo estricto fuera de turno
+        if (turnPlayer.deviceId != requesterDeviceId) return // Bloqueo estricto fuera de turno
 
         val d = cur.diceState
         val diceType = d.diceType

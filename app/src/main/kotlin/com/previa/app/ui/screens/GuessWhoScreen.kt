@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1425,14 +1427,22 @@ private fun PoolEditorCard(
 
             if (enabled) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
                         value = inputValue,
                         onValueChange = onInputChanged,
-                        placeholder = { Text(placeholder) },
+                        placeholder = {
+                            Text(
+                                text = placeholder,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
@@ -1450,7 +1460,8 @@ private fun PoolEditorCard(
                     )
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .width(54.dp)
+                            .fillMaxHeight()
                             .clip(RoundedCornerShape(14.dp))
                             .background(themeColors.accent)
                             .clickable(onClick = onAdd),
@@ -1640,14 +1651,22 @@ private fun GuessWhoPlayersStep(
 
                 if (!isReadOnlyRoomRoster) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = newPlayerName,
                             onValueChange = onNewPlayerNameChanged,
-                            placeholder = { Text("Nombre del jugador") },
+                            placeholder = {
+                                Text(
+                                    text = "Nombre del jugador",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp),
@@ -1665,7 +1684,8 @@ private fun GuessWhoPlayersStep(
                         )
                         Box(
                             modifier = Modifier
-                                .size(54.dp)
+                                .width(54.dp)
+                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(themeColors.accent)
                                 .clickable(onClick = onAddPlayer),
@@ -3194,8 +3214,9 @@ private fun MultiplayerGuessWhoScreen(
     val gw = roomState.guessWhoState
     val cfg = gw.config
     val isOwner = roomState.isOwner
+    val localPlayers = roomState.localPlayers
     val activeTurn = gw.activeAssignment
-    val isMyTurn = activeTurn != null && activeTurn.playerId == roomState.localPlayerId
+    val isMyTurn = activeTurn != null && roomState.isPlayerOnThisDevice(activeTurn.playerId)
 
     // Inputs locales para edición en Setup (solo Owner)
     var customTimerInput by remember(cfg.timerSeconds) { mutableStateOf(cfg.timerSeconds.toString()) }
@@ -3204,9 +3225,12 @@ private fun MultiplayerGuessWhoScreen(
     var newRewardInput by remember { mutableStateOf("") }
     var rewardError by remember { mutableStateOf<String?>(null) }
 
-    // Input local para escribir personaje en SUBMIT_AND_READY
-    var myPromptText by remember(gw.phase) { mutableStateOf("") }
-    var editingMyPrompt by remember(gw.phase) { mutableStateOf(true) }
+    // Input local para escribir personaje en SUBMIT_AND_READY (soporta 1 o varios jugadores en el mismo celular)
+    var myPromptText by remember(gw.phase, gw.shuffleNonce) { mutableStateOf("") }
+    var editingMyPrompt by remember(gw.phase, gw.shuffleNonce) { mutableStateOf(true) }
+    var unlockedLocalSubmitterId by remember(gw.phase, gw.shuffleNonce) { mutableStateOf<String?>(null) }
+    var editingLocalPlayerId by remember(gw.phase, gw.shuffleNonce) { mutableStateOf<String?>(null) }
+    var handoffConfirmedForTurn by remember(gw.shuffleNonce) { mutableIntStateOf(-1) }
 
     // Animación de chocolateo
     var shufflePreviewName by remember { mutableStateOf("") }
@@ -3284,7 +3308,12 @@ private fun MultiplayerGuessWhoScreen(
         }
     }
 
-    val isFullscreen = isMyTurn && (
+    val needsLocalTurnHandoff = isMyTurn &&
+        localPlayers.size > 1 &&
+        gw.phase == RoomGuessWhoPhase.TURN_READY &&
+        handoffConfirmedForTurn != gw.currentTurnIndex
+
+    val isFullscreen = isMyTurn && !needsLocalTurnHandoff && (
         gw.phase == RoomGuessWhoPhase.TURN_READY ||
             gw.phase == RoomGuessWhoPhase.TURN_ACTIVE ||
             gw.phase == RoomGuessWhoPhase.OUTCOME
@@ -3297,11 +3326,12 @@ private fun MultiplayerGuessWhoScreen(
         onDispose { onFullscreenChanged(false) }
     }
 
-    if (isFullscreen && activeTurn != null) {
+    if (isFullscreen) {
+        val turn = activeTurn ?: return
         if (gw.phase == RoomGuessWhoPhase.OUTCOME) {
             OutcomeLandscapeOverlay(
-                playerName = activeTurn.playerName,
-                assignedPrompt = gw.pendingOutcomePrompt.ifBlank { activeTurn.assignedPrompt },
+                playerName = turn.playerName,
+                assignedPrompt = gw.pendingOutcomePrompt.ifBlank { turn.assignedPrompt },
                 guessed = gw.pendingOutcomeGuessed == true,
                 outcomeText = gw.pendingOutcomeText,
                 canRedirectGame = isOwner,
@@ -3314,9 +3344,9 @@ private fun MultiplayerGuessWhoScreen(
             )
         } else {
             ForeheadLandscapeOverlay(
-                playerName = activeTurn.playerName,
+                playerName = turn.playerName,
                 category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
-                prompt = activeTurn.assignedPrompt,
+                prompt = turn.assignedPrompt,
                 isRevealed = gw.phase == RoomGuessWhoPhase.TURN_ACTIVE,
                 useTimer = cfg.useTimer,
                 totalSeconds = cfg.timerSeconds,
@@ -3488,42 +3518,112 @@ private fun MultiplayerGuessWhoScreen(
             }
 
             RoomGuessWhoPhase.SUBMIT_AND_READY -> {
-                val hasSubmitted = roomState.localPlayerId in gw.submittedPlayerIds
-                val isReady = roomState.localPlayerId in gw.readyPlayerIds
                 val allReady = roomState.players.size >= 2 && roomState.players.all { p ->
                     p.id in gw.submittedPlayerIds && p.id in gw.readyPlayerIds
                 }
 
-                MultiplayerSubmitAndReadyStep(
-                    category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
-                    players = roomState.players,
-                    localPlayerId = roomState.localPlayerId,
-                    submittedPlayerIds = gw.submittedPlayerIds,
-                    readyPlayerIds = gw.readyPlayerIds,
-                    myPromptText = myPromptText,
-                    hasSubmitted = hasSubmitted,
-                    isEditingPrompt = !hasSubmitted || editingMyPrompt,
-                    isReady = isReady,
-                    submitError = gw.localSubmitError,
-                    isOwner = isOwner,
-                    allReady = allReady,
-                    onPromptChanged = {
-                        myPromptText = it
-                        RoomManager.clearGuessWhoLocalError()
-                    },
-                    onSubmitPrompt = {
-                        RoomManager.submitGuessWhoPrompt(myPromptText)
-                        if (myPromptText.trim().isNotEmpty()) {
-                            editingMyPrompt = false
-                        }
-                    },
-                    onEditPromptAgain = {
-                        editingMyPrompt = true
-                        if (isReady) RoomManager.toggleGuessWhoReady(false)
-                    },
-                    onToggleReady = { RoomManager.toggleGuessWhoReady(!isReady) },
-                    onStartShuffle = { RoomManager.startGuessWhoShuffle() }
-                )
+                if (localPlayers.size > 1) {
+                    val pendingSubmitter = localPlayers.firstOrNull { it.id !in gw.submittedPlayerIds }
+                    val activeSubmitter = localPlayers.firstOrNull { it.id == editingLocalPlayerId } ?: pendingSubmitter
+                    val allLocalSubmitted = localPlayers.all { it.id in gw.submittedPlayerIds }
+                    val allLocalReady = allLocalSubmitted && localPlayers.all { it.id in gw.readyPlayerIds }
+
+                    MultiplayerSubmitAndReadyStep(
+                        category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                        players = roomState.players,
+                        localPlayerId = roomState.localPlayerId,
+                        localPlayerIds = roomState.localPlayerIds,
+                        activeSubmitterName = activeSubmitter?.name,
+                        needsShieldUnlock = activeSubmitter != null && unlockedLocalSubmitterId != activeSubmitter.id,
+                        submittedPlayerIds = gw.submittedPlayerIds,
+                        readyPlayerIds = gw.readyPlayerIds,
+                        myPromptText = myPromptText,
+                        hasSubmitted = allLocalSubmitted,
+                        isEditingPrompt = activeSubmitter != null,
+                        isReady = allLocalReady,
+                        submitError = gw.localSubmitError,
+                        isOwner = isOwner,
+                        allReady = allReady,
+                        onUnlockShield = {
+                            if (activeSubmitter != null) {
+                                myPromptText = ""
+                                RoomManager.clearGuessWhoLocalError()
+                                unlockedLocalSubmitterId = activeSubmitter.id
+                            }
+                        },
+                        onPromptChanged = {
+                            myPromptText = it
+                            RoomManager.clearGuessWhoLocalError()
+                        },
+                        onSubmitPrompt = {
+                            val targetId = activeSubmitter?.id ?: roomState.localPlayerId
+                            RoomManager.submitGuessWhoPrompt(myPromptText, playerId = targetId)
+                            if (myPromptText.trim().isNotEmpty()) {
+                                myPromptText = ""
+                                unlockedLocalSubmitterId = null
+                                editingLocalPlayerId = null
+                            }
+                        },
+                        onEditPromptAgain = {
+                            val firstLocal = localPlayers.firstOrNull()
+                            if (firstLocal != null) {
+                                editingLocalPlayerId = firstLocal.id
+                                unlockedLocalSubmitterId = null
+                                myPromptText = ""
+                                localPlayers.forEach { lp ->
+                                    if (lp.id in gw.readyPlayerIds) {
+                                        RoomManager.toggleGuessWhoReady(false, playerId = lp.id)
+                                    }
+                                }
+                            }
+                        },
+                        onToggleReady = {
+                            val nextReady = !allLocalReady
+                            localPlayers.forEach { lp ->
+                                RoomManager.toggleGuessWhoReady(nextReady, playerId = lp.id)
+                            }
+                        },
+                        onStartShuffle = { RoomManager.startGuessWhoShuffle() }
+                    )
+                } else {
+                    val hasSubmitted = roomState.localPlayerId in gw.submittedPlayerIds
+                    val isReady = roomState.localPlayerId in gw.readyPlayerIds
+
+                    MultiplayerSubmitAndReadyStep(
+                        category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                        players = roomState.players,
+                        localPlayerId = roomState.localPlayerId,
+                        localPlayerIds = roomState.localPlayerIds,
+                        activeSubmitterName = null,
+                        needsShieldUnlock = false,
+                        submittedPlayerIds = gw.submittedPlayerIds,
+                        readyPlayerIds = gw.readyPlayerIds,
+                        myPromptText = myPromptText,
+                        hasSubmitted = hasSubmitted,
+                        isEditingPrompt = !hasSubmitted || editingMyPrompt,
+                        isReady = isReady,
+                        submitError = gw.localSubmitError,
+                        isOwner = isOwner,
+                        allReady = allReady,
+                        onUnlockShield = {},
+                        onPromptChanged = {
+                            myPromptText = it
+                            RoomManager.clearGuessWhoLocalError()
+                        },
+                        onSubmitPrompt = {
+                            RoomManager.submitGuessWhoPrompt(myPromptText)
+                            if (myPromptText.trim().isNotEmpty()) {
+                                editingMyPrompt = false
+                            }
+                        },
+                        onEditPromptAgain = {
+                            editingMyPrompt = true
+                            if (isReady) RoomManager.toggleGuessWhoReady(false)
+                        },
+                        onToggleReady = { RoomManager.toggleGuessWhoReady(!isReady) },
+                        onStartShuffle = { RoomManager.startGuessWhoShuffle() }
+                    )
+                }
             }
 
             RoomGuessWhoPhase.SHUFFLING -> {
@@ -3532,19 +3632,33 @@ private fun MultiplayerGuessWhoScreen(
 
             RoomGuessWhoPhase.TURN_READY, RoomGuessWhoPhase.TURN_ACTIVE -> {
                 if (activeTurn != null) {
-                    MultiplayerSpectatorTurnStep(
-                        assignment = activeTurn,
-                        turnIndex = gw.currentTurnIndex,
-                        totalTurns = gw.assignments.size,
-                        category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
-                        isActive = gw.phase == RoomGuessWhoPhase.TURN_ACTIVE,
-                        useTimer = cfg.useTimer,
-                        remainingMs = remainingMs,
-                        timeExpired = timeExpired,
-                        isOwner = isOwner,
-                        onOwnerMarkGuessed = { RoomManager.finishGuessWhoTurn(true) },
-                        onOwnerMarkFailed = { RoomManager.finishGuessWhoTurn(false) }
-                    )
+                    if (needsLocalTurnHandoff) {
+                        GuessWhoTurnPassStep(
+                            playerName = activeTurn.playerName,
+                            turnNumber = gw.currentTurnIndex + 1,
+                            totalTurns = gw.assignments.size,
+                            category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                            useTimer = cfg.useTimer,
+                            timerSeconds = cfg.timerSeconds,
+                            onReady = {
+                                handoffConfirmedForTurn = gw.currentTurnIndex
+                            }
+                        )
+                    } else {
+                        MultiplayerSpectatorTurnStep(
+                            assignment = activeTurn,
+                            turnIndex = gw.currentTurnIndex,
+                            totalTurns = gw.assignments.size,
+                            category = if (cfg.useCategory) cfg.categoryText.trim().ifBlank { null } else null,
+                            isActive = gw.phase == RoomGuessWhoPhase.TURN_ACTIVE,
+                            useTimer = cfg.useTimer,
+                            remainingMs = remainingMs,
+                            timeExpired = timeExpired,
+                            isOwner = isOwner,
+                            onOwnerMarkGuessed = { RoomManager.finishGuessWhoTurn(true) },
+                            onOwnerMarkFailed = { RoomManager.finishGuessWhoTurn(false) }
+                        )
+                    }
                 }
             }
 
@@ -3724,6 +3838,9 @@ private fun MultiplayerSubmitAndReadyStep(
     category: String?,
     players: List<RoomPlayer>,
     localPlayerId: String,
+    localPlayerIds: Set<String>,
+    activeSubmitterName: String?,
+    needsShieldUnlock: Boolean,
     submittedPlayerIds: Set<String>,
     readyPlayerIds: Set<String>,
     myPromptText: String,
@@ -3733,6 +3850,7 @@ private fun MultiplayerSubmitAndReadyStep(
     submitError: String?,
     isOwner: Boolean,
     allReady: Boolean,
+    onUnlockShield: () -> Unit,
     onPromptChanged: (String) -> Unit,
     onSubmitPrompt: () -> Unit,
     onEditPromptAgain: () -> Unit,
@@ -3740,6 +3858,7 @@ private fun MultiplayerSubmitAndReadyStep(
     onStartShuffle: () -> Unit
 ) {
     val themeColors = PreviaTheme.colors
+    val isMultiLocal = localPlayerIds.size > 1
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PreviaGlassCard(
@@ -3749,7 +3868,11 @@ private fun MultiplayerSubmitAndReadyStep(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Escribe tu personaje secreto",
+                    text = when {
+                        activeSubmitterName != null && needsShieldUnlock -> "Pasa el celular a $activeSubmitterName"
+                        activeSubmitterName != null -> "Turno de $activeSubmitterName"
+                        else -> "Escribe tu personaje secreto"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = themeColors.textPrimary
                 )
@@ -3761,7 +3884,28 @@ private fun MultiplayerSubmitAndReadyStep(
                     )
                 }
 
-                if (isEditingPrompt) {
+                if (isEditingPrompt && needsShieldUnlock && activeSubmitterName != null) {
+                    Text(
+                        text = "Asegúrate de que nadie más esté mirando la pantalla antes de escribir el personaje de $activeSubmitterName.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = themeColors.textSecondary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(themeColors.accent)
+                            .clickable(onClick = onUnlockShield)
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "SOY ${activeSubmitterName.uppercase()}, ESCRIBIR",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = themeColors.onAccent
+                        )
+                    }
+                } else if (isEditingPrompt) {
                     OutlinedTextField(
                         value = myPromptText,
                         onValueChange = onPromptChanged,
@@ -3828,7 +3972,7 @@ private fun MultiplayerSubmitAndReadyStep(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Tu personaje ya fue enviado",
+                                text = if (isMultiLocal) "Todos en este celular enviaron su personaje" else "Tu personaje ya fue enviado",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                 color = themeColors.textPrimary
                             )
@@ -3876,6 +4020,7 @@ private fun MultiplayerSubmitAndReadyStep(
                     val wrote = p.id in submittedPlayerIds
                     val confirmed = p.id in readyPlayerIds
                     val isMe = p.id == localPlayerId
+                    val isOnThisPhone = p.id in localPlayerIds
                     val statusColor = when {
                         wrote && confirmed -> PreviaColors.Emerald
                         wrote -> PreviaColors.Amber
@@ -3890,7 +4035,7 @@ private fun MultiplayerSubmitAndReadyStep(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isMe) themeColors.accentSoft else themeColors.buttonSurface)
+                            .background(if (isOnThisPhone) themeColors.accentSoft else themeColors.buttonSurface)
                             .border(
                                 1.dp,
                                 if (wrote && confirmed) PreviaColors.Emerald.copy(alpha = 0.4f) else themeColors.cardBorder,
@@ -3901,7 +4046,11 @@ private fun MultiplayerSubmitAndReadyStep(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = p.name + if (isMe) " (Tú)" else "",
+                            text = p.name + when {
+                                isMe -> " (Tú)"
+                                isOnThisPhone -> " (Aquí)"
+                                else -> ""
+                            },
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                             color = themeColors.textPrimary,
                             modifier = Modifier.weight(1f)
@@ -3961,7 +4110,12 @@ private fun MultiplayerSubmitAndReadyStep(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = if (isReady) "ESTOY LISTO ✓ (TOCAR PARA CANCELAR)" else "CONFIRMAR QUE ESTOY LISTO",
+                        text = when {
+                            isReady && isMultiLocal -> "ESTAMOS LISTOS ✓ (TOCAR PARA CANCELAR)"
+                            isReady -> "ESTOY LISTO ✓ (TOCAR PARA CANCELAR)"
+                            isMultiLocal -> "CONFIRMAR QUE ESTAMOS LISTOS"
+                            else -> "CONFIRMAR QUE ESTOY LISTO"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isReady) PreviaColors.Emerald else Color.White
                     )

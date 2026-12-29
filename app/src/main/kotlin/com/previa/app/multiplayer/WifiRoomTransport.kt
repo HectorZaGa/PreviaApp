@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -34,6 +35,8 @@ class WifiRoomTransport : RoomTransport {
     private var clientSocket: Socket? = null
     private var clientWriter: BufferedWriter? = null
     private var clientReadJob: Job? = null
+    private var keepAliveJob: Job? = null
+    @Volatile private var intentionalClose: Boolean = false
 
     private data class ClientConnection(
         val id: String,
@@ -43,6 +46,7 @@ class WifiRoomTransport : RoomTransport {
 
     fun startHost(preferredPort: Int = DEFAULT_PORT, listener: RoomTransport.HostListener): Int {
         close()
+        intentionalClose = false
         val server = try {
             ServerSocket().apply {
                 reuseAddress = true
@@ -58,6 +62,10 @@ class WifiRoomTransport : RoomTransport {
             try {
                 while (isActive && !server.isClosed) {
                     val socket = server.accept()
+                    runCatching {
+                        socket.keepAlive = true
+                        socket.tcpNoDelay = true
+                    }
                     val clientId = UUID.randomUUID().toString().take(8)
                     val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
                     val conn = ClientConnection(clientId, socket, writer)
@@ -72,7 +80,9 @@ class WifiRoomTransport : RoomTransport {
                                 val trimmed = line.trim()
                                 if (trimmed.isNotEmpty()) {
                                     runCatching { JSONObject(trimmed) }.getOrNull()?.let { json ->
-                                        listener.onClientMessage(clientId, json)
+                                        if (json.optString("type") != "PING") {
+                                            listener.onClientMessage(clientId, json)
+                                        }
                                     }
                                 }
                             }
@@ -86,8 +96,19 @@ class WifiRoomTransport : RoomTransport {
                     }
                 }
             } catch (e: Exception) {
-                if (!server.isClosed) {
+                if (!server.isClosed && !intentionalClose) {
                     listener.onHostError("Error en servidor Wi-Fi: ${e.message ?: "desconocido"}")
+                }
+            }
+        }
+
+        // Ping periódico para mantener vivos los sockets en segundo plano (MIUI/HyperOS)
+        keepAliveJob = scope.launch {
+            val pingJson = JSONObject().apply { put("type", "PING") }
+            while (isActive && !server.isClosed) {
+                delay(10_000L)
+                if (clients.isNotEmpty()) {
+                    broadcast(pingJson)
                 }
             }
         }
@@ -96,65 +117,123 @@ class WifiRoomTransport : RoomTransport {
 
     fun connectToHost(hostIps: List<String>, port: Int, listener: RoomTransport.ClientListener) {
         close()
+        intentionalClose = false
         val orderedIps = orderTargetsByLocalSubnet(hostIps)
         if (orderedIps.isEmpty()) {
             listener.onClientError("No se encontró una dirección IP válida del anfitrión.")
             return
         }
         clientReadJob = scope.launch {
-            var connectedSocket: Socket? = null
-            var lastError: Exception? = null
-            val perAttemptTimeoutMs = if (orderedIps.size > 1) 2800 else 5500
+            val localCandidates = getLocalWifiIpCandidates()
+            val primaryTarget = orderedIps.first()
 
-            for (candidateIp in orderedIps) {
-                if (!isActive) break
-                val attemptSocket = Socket()
-                try {
-                    attemptSocket.connect(InetSocketAddress(candidateIp, port), perAttemptTimeoutMs)
-                    connectedSocket = attemptSocket
-                    break
-                } catch (e: Exception) {
-                    lastError = e
-                    runCatching { attemptSocket.close() }
-                }
-            }
-
-            if (connectedSocket == null) {
-                val localIp = getLocalWifiIpAddress()
-                val primaryTarget = orderedIps.first()
-                val subnetHint = if (localIp != "127.0.0.1" && subnetPrefix24(localIp) != subnetPrefix24(primaryTarget)) {
-                    " Asegúrate de que ambos celulares estén en el mismo Wi-Fi o Hotspot (tu IP: $localIp, sala: $primaryTarget)."
-                } else {
-                    ""
-                }
+            // Detección inmediata cuando no hay Wi-Fi / Hotspot activo (ej. usando solo datos móviles 4G/5G)
+            if (localCandidates.isEmpty() && primaryTarget != "127.0.0.1") {
                 listener.onClientError(
-                    "No se pudo conectar a $primaryTarget:$port (${lastError?.message ?: "tiempo agotado"}).$subnetHint"
+                    "No estás conectado a una red Wi-Fi. Conéctate al mismo Wi-Fi o Hotspot que el anfitrión e inténtalo de nuevo."
                 )
                 return@launch
             }
 
-            try {
-                clientSocket = connectedSocket
-                clientWriter = BufferedWriter(OutputStreamWriter(connectedSocket.getOutputStream(), Charsets.UTF_8))
-                listener.onConnected()
+            var hasEverConnected = false
+            var reconnectAttempt = 0
+            val maxReconnectAttempts = 4
 
-                val reader = BufferedReader(InputStreamReader(connectedSocket.getInputStream(), Charsets.UTF_8))
-                while (isActive && !connectedSocket.isClosed) {
-                    val line = reader.readLine() ?: break
-                    val trimmed = line.trim()
-                    if (trimmed.isNotEmpty()) {
-                        runCatching { JSONObject(trimmed) }.getOrNull()?.let { json ->
-                            listener.onServerMessage(json)
-                        }
+            while (isActive && !intentionalClose) {
+                var connectedSocket: Socket? = null
+                var lastError: Exception? = null
+                val perAttemptTimeoutMs = if (orderedIps.size > 1) 2800 else 4500
+
+                for (candidateIp in orderedIps) {
+                    if (!isActive || intentionalClose) break
+                    val attemptSocket = Socket()
+                    try {
+                        attemptSocket.keepAlive = true
+                        attemptSocket.tcpNoDelay = true
+                        attemptSocket.connect(InetSocketAddress(candidateIp, port), perAttemptTimeoutMs)
+                        connectedSocket = attemptSocket
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                        runCatching { attemptSocket.close() }
                     }
                 }
-                listener.onDisconnected("Conexión cerrada por el anfitrión.")
-            } catch (e: Exception) {
-                listener.onClientError("Conexión interrumpida (${e.message ?: "error de red"})")
-            } finally {
-                runCatching { clientSocket?.close() }
-                clientSocket = null
-                clientWriter = null
+
+                if (connectedSocket == null) {
+                    if (intentionalClose) return@launch
+                    if (hasEverConnected && reconnectAttempt < maxReconnectAttempts) {
+                        reconnectAttempt += 1
+                        delay(1300L)
+                        continue
+                    }
+                    val currentLocalIps = getLocalWifiIpCandidates()
+                    val errorMsg = buildConnectionErrorMessage(
+                        localIps = currentLocalIps,
+                        targetIps = orderedIps,
+                        port = port,
+                        lastError = lastError
+                    )
+                    listener.onClientError(errorMsg)
+                    return@launch
+                }
+
+                hasEverConnected = true
+                reconnectAttempt = 0
+
+                try {
+                    clientSocket = connectedSocket
+                    clientWriter = BufferedWriter(OutputStreamWriter(connectedSocket.getOutputStream(), Charsets.UTF_8))
+                    listener.onConnected()
+
+                    keepAliveJob?.cancel()
+                    keepAliveJob = scope.launch {
+                        val pingJson = JSONObject().apply { put("type", "PING") }
+                        while (isActive && !intentionalClose && clientSocket == connectedSocket && !connectedSocket.isClosed) {
+                            delay(10_000L)
+                            sendToHost(pingJson)
+                        }
+                    }
+
+                    val reader = BufferedReader(InputStreamReader(connectedSocket.getInputStream(), Charsets.UTF_8))
+                    while (isActive && !intentionalClose && !connectedSocket.isClosed) {
+                        val line = reader.readLine() ?: break
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            runCatching { JSONObject(trimmed) }.getOrNull()?.let { json ->
+                                if (json.optString("type") != "PING") {
+                                    listener.onServerMessage(json)
+                                }
+                            }
+                        }
+                    }
+
+                    if (intentionalClose) return@launch
+                    reconnectAttempt += 1
+                    if (reconnectAttempt <= maxReconnectAttempts) {
+                        runCatching { connectedSocket.close() }
+                        clientSocket = null
+                        clientWriter = null
+                        delay(1200L)
+                        continue
+                    }
+                    listener.onDisconnected("Conexión cerrada por el anfitrión.")
+                    return@launch
+                } catch (e: Exception) {
+                    if (intentionalClose) return@launch
+                    runCatching { connectedSocket.close() }
+                    clientSocket = null
+                    clientWriter = null
+                    reconnectAttempt += 1
+                    if (reconnectAttempt <= maxReconnectAttempts) {
+                        delay(1200L)
+                        continue
+                    }
+                    listener.onClientError("Conexión interrumpida (${e.message ?: "error de red"})")
+                    return@launch
+                } finally {
+                    keepAliveJob?.cancel()
+                    keepAliveJob = null
+                }
             }
         }
     }
@@ -211,6 +290,9 @@ class WifiRoomTransport : RoomTransport {
     }
 
     override fun close() {
+        intentionalClose = true
+        keepAliveJob?.cancel()
+        keepAliveJob = null
         acceptJob?.cancel()
         acceptJob = null
         clientReadJob?.cancel()
@@ -248,6 +330,30 @@ class WifiRoomTransport : RoomTransport {
 
         private fun subnetPrefix24(ip: String): String =
             ip.split(".").take(3).joinToString(".")
+
+        private fun buildConnectionErrorMessage(
+            localIps: List<String>,
+            targetIps: List<String>,
+            port: Int,
+            lastError: Exception?
+        ): String {
+            val primaryTarget = targetIps.firstOrNull().orEmpty()
+            val rawDetail = lastError?.message.orEmpty()
+            val fromCarrierCgnat = rawDetail.contains("from /100.") || (rawDetail.contains("from /10.") && localIps.isEmpty())
+
+            if (localIps.isEmpty() || fromCarrierCgnat) {
+                return "No estás conectado a la misma red Wi-Fi (parece que estás usando datos móviles). Conéctate al mismo Wi-Fi o Hotspot que el anfitrión e inténtalo de nuevo."
+            }
+
+            val localPrefixes = localIps.map { subnetPrefix24(it) }.toSet()
+            val sharesSubnet = targetIps.any { subnetPrefix24(it) in localPrefixes }
+            if (!sharesSubnet) {
+                val localIp = localIps.first()
+                return "No estás en la misma red Wi-Fi o Hotspot que el anfitrión (tu red: $localIp, sala: $primaryTarget). Conéctate a la misma red Wi-Fi e inténtalo de nuevo."
+            }
+
+            return "No se pudo conectar a la sala ($primaryTarget:$port). Verifica que el anfitrión siga con la sala abierta e inténtalo de nuevo."
+        }
 
         private fun orderTargetsByLocalSubnet(hostIps: List<String>): List<String> {
             val cleaned = hostIps.map { it.trim() }.filter { it.isNotEmpty() }.distinct()

@@ -69,10 +69,12 @@ import androidx.compose.ui.unit.sp
 import com.previa.app.data.DiceAppearanceRepository
 import com.previa.app.data.DiceAppearanceState
 import com.previa.app.data.DiceFontFamily
+import com.previa.app.data.DiceRulesRepository
 import com.previa.app.data.DiceSurfaceStyle
 import com.previa.app.data.DiceType
 import com.previa.app.data.DieSlotAppearance
 import com.previa.app.data.MarblePattern
+import com.previa.app.multiplayer.RoomPlayer
 import com.previa.app.ui.theme.PreviaTheme
 import kotlin.math.roundToInt
 
@@ -98,7 +100,10 @@ fun DiceAppearanceBottomSheet(
     recentCustomColors: List<String>,
     onAppearanceChanged: (DiceAppearanceState) -> Unit,
     onRecentColorAdded: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    localPlayers: List<RoomPlayer> = emptyList(),
+    selectedPlayerId: String? = null,
+    onSelectedPlayerChanged: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val themeColors = PreviaTheme.colors
@@ -201,6 +206,60 @@ fun DiceAppearanceBottomSheet(
                             color = textMuted
                         )
                     )
+                }
+            }
+
+            if (localPlayers.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "JUGADOR EN ESTE CELULAR",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = textSecondary,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        localPlayers.forEach { p ->
+                            val isSelected = p.id == selectedPlayerId
+                            val dotColor = DiceRulesRepository.parseColor(p.diceAppearance.bodyColorHex)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSelected) accent.copy(alpha = 0.18f) else panelSurface)
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accent else panelBorder,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { onSelectedPlayerChanged(p.id) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                        .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                )
+                                Text(
+                                    text = p.name,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) textPrimary else textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
