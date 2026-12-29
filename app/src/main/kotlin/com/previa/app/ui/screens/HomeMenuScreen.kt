@@ -215,7 +215,7 @@ fun HomeMenuScreen(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (roomState.isActive) "SALA ACTIVA · ${roomState.roomCode}" else "QR · WI-FI · NEARBY · BLUETOOTH",
+                        text = if (roomState.isActive) "SALA ACTIVA · ${roomState.roomCode}" else "QR · WI-FI · 4G/5G · NEARBY · BT",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
                             letterSpacing = 0.4.sp

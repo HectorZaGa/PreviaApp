@@ -37,7 +37,10 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,10 +62,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.previa.app.BuildConfig
 import com.previa.app.R
+import com.previa.app.update.AppUpdateStatus
+import com.previa.app.update.AppUpdateUiState
 import com.previa.app.data.AppSettingsRepository
 import com.previa.app.data.AppSettingsState
 import com.previa.app.data.AppThemeMode
@@ -80,7 +87,10 @@ import com.previa.app.ui.theme.resolveCustomGradientColors
 @Composable
 fun SettingsScreen(
     settings: AppSettingsState,
+    updateState: AppUpdateUiState,
     onSettingsChanged: (AppSettingsState) -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUpdateModalClick: () -> Unit,
     onBack: () -> Unit
 ) {
     var showColorPicker by remember { mutableStateOf(false) }
@@ -421,6 +431,147 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                // 5. Actualizaciones
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingsSectionTitle("Actualizaciones")
+
+                    val status = updateState.status
+                    val statusDescription = when (status) {
+                        is AppUpdateStatus.Idle -> "Versión instalada: v${BuildConfig.BASE_VERSION_NAME}"
+                        is AppUpdateStatus.Checking -> "Buscando nuevas versiones en GitHub..."
+                        is AppUpdateStatus.UpToDate -> "Estás al día (v${status.checkedVersion})"
+                        is AppUpdateStatus.UpdateAvailable -> "Nueva versión v${status.release.version} disponible"
+                        is AppUpdateStatus.Downloading -> "Descargando v${status.release.version} (${(status.progress * 100).toInt()}%)..."
+                        is AppUpdateStatus.ReadyToInstall -> "v${status.release.version} lista para instalar"
+                        is AppUpdateStatus.NoReleasesYet -> "Aún no hay releases publicados en GitHub"
+                        is AppUpdateStatus.Error -> "Error al comprobar: ${status.message}"
+                    }
+
+                    PreviaGlassCard(
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Column {
+                            if (updateState.hasUpdateAvailable && updateState.availableRelease != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenUpdateModalClick() }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(PreviaTheme.colors.accentSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = accentContent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Actualizar a v${updateState.availableRelease!!.version}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = PreviaTheme.colors.textPrimary
+                                        )
+                                        Text(
+                                            text = statusDescription,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Normal,
+                                                letterSpacing = 0.sp,
+                                                lineHeight = 15.sp
+                                            ),
+                                            color = accentContent
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = accentContent
+                                    )
+                                }
+                                HorizontalDivider(color = PreviaTheme.colors.cardBorder)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = status !is AppUpdateStatus.Checking && status !is AppUpdateStatus.Downloading) {
+                                        onCheckUpdatesClick()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(PreviaTheme.colors.accentSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (status is AppUpdateStatus.Checking) {
+                                        CircularProgressIndicator(
+                                            color = accentContent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = accentContent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Buscar actualización",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = PreviaTheme.colors.textPrimary
+                                    )
+                                    Text(
+                                        text = statusDescription,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Normal,
+                                            letterSpacing = 0.sp,
+                                            lineHeight = 15.sp
+                                        ),
+                                        color = if (updateState.hasUpdateAvailable) accentContent else PreviaTheme.colors.textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "PreviaApp v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.sp
+                        ),
+                        color = PreviaTheme.colors.textMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    )
                 }
             }
         }

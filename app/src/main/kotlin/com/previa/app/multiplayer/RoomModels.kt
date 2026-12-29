@@ -15,6 +15,7 @@ import org.json.JSONObject
 
 enum class RoomTransportType(val id: String, val label: String) {
     WIFI_QR("wifi_qr", "Wi-Fi + QR"),
+    ONLINE("online", "Online (4G/5G)"),
     NEARBY("nearby", "Google Nearby"),
     BLUETOOTH_CLASSIC("bluetooth", "Bluetooth clásico");
 
@@ -85,8 +86,12 @@ data class RoomPlayer(
     val id: String,
     val name: String,
     val isOwner: Boolean,
-    val diceAppearance: DiceAppearanceState = DiceAppearanceState()
-)
+    val diceAppearance: DiceAppearanceState = DiceAppearanceState(),
+    val deviceId: String = id
+) {
+    val isDevicePrimary: Boolean
+        get() = id == deviceId
+}
 
 data class RoomDiceState(
     val diceType: DiceType = DiceType.D6_PIPS,
@@ -124,8 +129,17 @@ data class RoomState(
     val currentTurnPlayer: RoomPlayer?
         get() = if (players.isEmpty()) null else players[diceState.turnIndex.mod(players.size)]
 
+    val localPlayers: List<RoomPlayer>
+        get() = if (localPlayerId.isBlank()) emptyList() else players.filter { it.deviceId == localPlayerId }
+
+    val localPlayerIds: Set<String>
+        get() = localPlayers.map { it.id }.toSet()
+
+    fun isPlayerOnThisDevice(playerId: String): Boolean =
+        localPlayerId.isNotBlank() && players.any { it.id == playerId && it.deviceId == localPlayerId }
+
     val isLocalPlayersTurn: Boolean
-        get() = isActive && currentTurnPlayer?.id == localPlayerId
+        get() = isActive && localPlayerId.isNotBlank() && currentTurnPlayer?.deviceId == localPlayerId
 
     val localPlayer: RoomPlayer?
         get() = players.firstOrNull { it.id == localPlayerId }
@@ -135,10 +149,12 @@ data class RoomState(
 }
 
 data class QrJoinPayload(
-    val ip: String,
-    val port: Int,
-    val code: String,
-    val candidateIps: List<String> = emptyList()
+    val transportType: RoomTransportType = RoomTransportType.WIFI_QR,
+    val ip: String = "",
+    val port: Int = WifiRoomTransport.DEFAULT_PORT,
+    val code: String = "",
+    val candidateIps: List<String> = emptyList(),
+    val btDeviceName: String = ""
 )
 
 data class DiscoveredEndpoint(
@@ -402,15 +418,21 @@ object RoomJsonCodec {
         put("id", p.id)
         put("name", p.name)
         put("isOwner", p.isOwner)
+        put("deviceId", p.deviceId)
         put("appearance", encodeAppearance(p.diceAppearance))
     }
 
-    fun decodePlayer(obj: JSONObject): RoomPlayer = RoomPlayer(
-        id = obj.optString("id", ""),
-        name = obj.optString("name", "Jugador"),
-        isOwner = obj.optBoolean("isOwner", false),
-        diceAppearance = decodeAppearance(obj.optJSONObject("appearance"))
-    )
+    fun decodePlayer(obj: JSONObject): RoomPlayer {
+        val id = obj.optString("id", "")
+        val deviceId = obj.optString("deviceId", "").ifBlank { id }
+        return RoomPlayer(
+            id = id,
+            name = obj.optString("name", "Jugador"),
+            isOwner = obj.optBoolean("isOwner", false),
+            diceAppearance = decodeAppearance(obj.optJSONObject("appearance")),
+            deviceId = deviceId
+        )
+    }
 
     fun encodeRoomSnapshot(state: RoomState): JSONObject = JSONObject().apply {
         put("type", "STATE")

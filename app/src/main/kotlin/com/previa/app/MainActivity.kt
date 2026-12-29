@@ -33,6 +33,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +46,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -68,10 +72,14 @@ import com.previa.app.data.DiceType
 import com.previa.app.data.PreviaScreen
 import com.previa.app.data.SharedRulesPayload
 import com.previa.app.gl.BabylonDiceLoader
+import com.previa.app.multiplayer.RoomKeepAliveService
 import com.previa.app.multiplayer.RoomManager
 import com.previa.app.ui.components.CustomGradientPickerBottomSheet
 import com.previa.app.ui.components.PreviaHeader
 import com.previa.app.ui.components.ThemeSelectorBottomSheet
+import com.previa.app.ui.components.UpdateAvailableDialog
+import com.previa.app.update.AppUpdateManager
+import com.previa.app.update.AppUpdateStatus
 import com.previa.app.ui.screens.DiceGameScreen
 import com.previa.app.ui.screens.GuessWhoScreen
 import com.previa.app.ui.screens.HomeMenuScreen
@@ -88,6 +96,7 @@ import com.previa.app.ui.theme.expandGradientToStops
 import com.previa.app.ui.theme.resolveActivePartyTheme
 import com.previa.app.ui.theme.resolveCustomGradientColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -189,6 +198,9 @@ private fun PreviaRootApp(
     var rulesState by remember { mutableStateOf(DiceRulesRepository.loadRules(context)) }
 
     val roomState by RoomManager.state.collectAsState()
+    val updateState by AppUpdateManager.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var wasRoomActive by remember { mutableStateOf(false) }
     var lastSyncedRoomScreen by remember { mutableStateOf<PreviaScreen?>(null) }
     var localReturnStack by remember { mutableStateOf<List<PreviaScreen>>(emptyList()) }
@@ -257,11 +269,25 @@ private fun PreviaRootApp(
         }
     }
 
+    // Mantener viva la sala multiplayer al minimizar la app (Foreground Service + WifiLock)
+    LaunchedEffect(roomState.isActive, roomState.roomCode, roomState.isOwner) {
+        if (roomState.isActive) {
+            RoomKeepAliveService.start(context, roomState.roomCode, roomState.isOwner)
+        } else {
+            RoomKeepAliveService.stop(context)
+        }
+    }
+
     // Pre-calentar en segundo plano solo lo necesario para el dado activo (sin bloquear la primera tirada)
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
             runCatching { BabylonDiceLoader.warmUp(context.applicationContext, diceType, diceAppearance) }
         }
+    }
+
+    // Comprobar actualizaciones automáticamente al iniciar la app (clon de Cardeck)
+    LaunchedEffect(Unit) {
+        AppUpdateManager.checkForUpdatesOnStartup(context, BuildConfig.BASE_VERSION_NAME)
     }
 
     fun persistRules(updated: DiceRulesState) {
@@ -434,6 +460,11 @@ private fun PreviaRootApp(
                                         RoomManager.updateMyDiceAppearance(updatedAppearance)
                                     }
                                 },
+                                onRoomPlayerAppearanceChanged = { targetPlayerId, updatedAppearance ->
+                                    if (roomState.isActive) {
+                                        RoomManager.updateMyDiceAppearance(updatedAppearance, targetPlayerId = targetPlayerId)
+                                    }
+                                },
                                 onRecentColorAdded = { hex ->
                                     onSettingsChanged(
                                         settings.copy(
@@ -528,7 +559,29 @@ private fun PreviaRootApp(
         ) {
             SettingsScreen(
                 settings = settings,
+                updateState = updateState,
                 onSettingsChanged = onSettingsChanged,
+                onCheckUpdatesClick = {
+                    scope.launch {
+                        val res = AppUpdateManager.checkForUpdates(
+                            context = context,
+                            currentVersion = BuildConfig.BASE_VERSION_NAME,
+                            openModalIfFound = true
+                        )
+                        when (res) {
+                            is AppUpdateStatus.UpToDate ->
+                                snackbarHostState.showSnackbar("Ya tienes la última versión (v${res.checkedVersion})")
+                            is AppUpdateStatus.NoReleasesYet ->
+                                snackbarHostState.showSnackbar("Aún no hay releases publicados en GitHub")
+                            is AppUpdateStatus.Error ->
+                                snackbarHostState.showSnackbar("Error al buscar actualizaciones: ${res.message}")
+                            else -> Unit
+                        }
+                    }
+                },
+                onOpenUpdateModalClick = {
+                    AppUpdateManager.openUpdateModal()
+                },
                 onBack = { showSettingsScreen = false }
             )
         }
@@ -758,5 +811,33 @@ private fun PreviaRootApp(
                 onDismiss = { showCustomBgPicker = false }
             )
         }
+
+        if (updateState.showModal && updateState.hasUpdateAvailable) {
+            UpdateAvailableDialog(
+                updateState = updateState,
+                onStartUpdate = { release ->
+                    scope.launch { AppUpdateManager.downloadAndInstall(context, release) }
+                },
+                onInstallReadyApk = {
+                    val ready = updateState.status as? AppUpdateStatus.ReadyToInstall
+                    if (ready != null) {
+                        AppUpdateManager.launchApkInstaller(context, ready.apkFile)
+                    }
+                },
+                onOpenInstallPermission = {
+                    AppUpdateManager.clearInstallPermissionPrompt()
+                    AppUpdateManager.openInstallUnknownAppsSettings(context)
+                },
+                onRemindLater = { AppUpdateManager.dismissModalRemindLater() }
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+        )
     }
 }

@@ -1,0 +1,6 @@
+{
+    "workerName":  "previa-app",
+    "httpUrl":  "https://previa-app.hectorzaga96.workers.dev",
+    "wsUrl":  "wss://previa-app.hectorzaga96.workers.dev",
+    "deployedAt":  "2026-12-27T02:35:11.0221581Z"
+}

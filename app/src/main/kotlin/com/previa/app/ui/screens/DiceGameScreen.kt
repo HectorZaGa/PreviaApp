@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -106,6 +107,7 @@ fun DiceGameScreen(
     onCountChanged: (Int) -> Unit,
     onIs3dModeChanged: (Boolean) -> Unit,
     onAppearanceChanged: (DiceAppearanceState) -> Unit,
+    onRoomPlayerAppearanceChanged: (String, DiceAppearanceState) -> Unit = { _, _ -> },
     onRecentColorAdded: (String) -> Unit,
     onRandomSingleRuleChanged: (Boolean) -> Unit,
     onOpenRulesScreen: () -> Unit,
@@ -154,6 +156,9 @@ fun DiceGameScreen(
     var matchedRules by remember { mutableStateOf<List<CustomDiceRule>>(emptyList()) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
+    var selectedAppearancePlayerId by remember(roomState?.localPlayerId) {
+        mutableStateOf(roomState?.localPlayerId)
+    }
     var pendingRedirectGame by remember { mutableStateOf<PreviaScreen?>(null) }
     var lastHandledRemoteRollId by remember { mutableIntStateOf(roomState?.diceState?.lastRollId ?: 0) }
 
@@ -497,15 +502,19 @@ fun DiceGameScreen(
 
                         roomState.players.forEachIndexed { idx, player ->
                             val isMe = player.id == roomState.localPlayerId
+                            val isOnThisDevice = player.deviceId == roomState.localPlayerId
                             val dieColor = DiceRulesRepository.parseColor(player.diceAppearance.bodyColorHex)
+                            val isLightDie = dieColor.luminance() > 0.45f
+                            val badgeTextColor = if (isLightDie) Color(0xFF141418) else Color.White
+                            val badgeBorderColor = if (isLightDie) Color.Black.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.22f)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isMe) PreviaTheme.colors.accentSoft else PreviaTheme.colors.buttonSurface)
+                                    .background(if (isOnThisDevice) PreviaTheme.colors.accentSoft else PreviaTheme.colors.buttonSurface)
                                     .border(
                                         1.dp,
-                                        if (isMe) PreviaTheme.colors.accent.copy(alpha = 0.5f) else PreviaTheme.colors.cardBorder,
+                                        if (isOnThisDevice) PreviaTheme.colors.accent.copy(alpha = 0.5f) else PreviaTheme.colors.cardBorder,
                                         RoundedCornerShape(14.dp)
                                     )
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -515,18 +524,23 @@ fun DiceGameScreen(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(CircleShape)
-                                        .background(dieColor),
+                                        .background(dieColor)
+                                        .border(1.dp, badgeBorderColor, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = badgeTextColor
                                     )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = player.name + if (isMe) " (Tú)" else "",
+                                    text = player.name + when {
+                                        isMe -> " (Tú)"
+                                        isOnThisDevice -> " (Aquí)"
+                                        else -> ""
+                                    },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                     color = PreviaTheme.colors.textPrimary,
                                     modifier = Modifier.weight(1f)
@@ -565,7 +579,7 @@ fun DiceGameScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "PERSONALIZAR MI DADO",
+                            text = if (roomState.localPlayers.size > 1) "PERSONALIZAR DADOS (${roomState.localPlayers.size})" else "PERSONALIZAR MI DADO",
                             style = MaterialTheme.typography.labelLarge,
                             color = PreviaTheme.colors.textPrimary
                         )
@@ -799,6 +813,8 @@ fun DiceGameScreen(
             val buttonLabel = when {
                 isRolling -> "LANZANDO..."
                 isMultiplayer && !isMyTurn -> "TURNO DE ${(currentTurnPlayer?.name ?: "...").uppercase()}"
+                isMultiplayer && roomState!!.localPlayers.size > 1 && currentTurnPlayer != null ->
+                    "LANZAR (${currentTurnPlayer.name.uppercase()})"
                 else -> "LANZAR DADOS"
             }
             PreviaPrimaryButton(
@@ -826,12 +842,34 @@ fun DiceGameScreen(
     }
 
     if (showAppearanceSheet) {
+        val localPlayers = if (isMultiplayer) roomState!!.localPlayers else emptyList()
+        val effectiveTargetId = if (isMultiplayer && localPlayers.isNotEmpty()) {
+            localPlayers.firstOrNull { it.id == selectedAppearancePlayerId }?.id
+                ?: currentTurnPlayer?.takeIf { roomState!!.isPlayerOnThisDevice(it.id) }?.id
+                ?: roomState!!.localPlayerId
+        } else {
+            null
+        }
+        val targetAppearance = if (isMultiplayer && effectiveTargetId != null) {
+            localPlayers.firstOrNull { it.id == effectiveTargetId }?.diceAppearance ?: appearance
+        } else {
+            appearance
+        }
         DiceAppearanceBottomSheet(
             diceType = activeDiceType,
             effectiveCount = effectiveCount,
-            appearance = appearance,
+            appearance = targetAppearance,
             recentCustomColors = recentCustomColors,
-            onAppearanceChanged = onAppearanceChanged,
+            localPlayers = localPlayers,
+            selectedPlayerId = effectiveTargetId,
+            onSelectedPlayerChanged = { selectedAppearancePlayerId = it },
+            onAppearanceChanged = { updated ->
+                if (isMultiplayer && effectiveTargetId != null && effectiveTargetId != roomState!!.localPlayerId) {
+                    onRoomPlayerAppearanceChanged(effectiveTargetId, updated)
+                } else {
+                    onAppearanceChanged(updated)
+                }
+            },
             onRecentColorAdded = onRecentColorAdded,
             onDismiss = { showAppearanceSheet = false }
         )

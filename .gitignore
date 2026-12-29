@@ -32,3 +32,10 @@ keystore.properties
 signing/
 .env
 .env.*
+
+# Cloudflare Worker / Node.js
+node_modules/
+.wrangler/
+worker/dist/
+.dev.vars
+

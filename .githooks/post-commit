@@ -1,36 +1,4 @@
 #!/bin/sh
-if [ "${PREVIA_NO_BUMP:-0}" = "1" ]; then
-  exit 0
-fi
-
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
-SUBJECT="$(git log -1 --pretty=%s 2>/dev/null)"
-
-BUMP_TYPE=""
-case "$SUBJECT" in
-  feat:*|feat\(*) BUMP_TYPE="feat" ;;
-  fix:*|fix\(*|perf:*|perf\(*|refactor:*|refactor\(*|ui:*|ui\(*|chore:*|chore\(*|polish:*|polish\(*|style:*|style\(*) BUMP_TYPE="fix" ;;
-  *) exit 0 ;;
-esac
-
-CHANGED="$(git diff-tree --no-commit-id --name-only -r HEAD)"
-if printf '%s\n' "$CHANGED" | grep -qx "version.properties"; then
-  exit 0
-fi
-
-if ! printf '%s\n' "$CHANGED" | grep -qE '^(app/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle/)'; then
-  exit 0
-fi
-
-BUMP_SCRIPT="$REPO_ROOT/scripts/bump-version.ps1"
-if [ ! -f "$BUMP_SCRIPT" ]; then
-  exit 0
-fi
-
-WIN_SCRIPT="$(cygpath -w "$BUMP_SCRIPT" 2>/dev/null || printf '%s' "$BUMP_SCRIPT")"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$WIN_SCRIPT" -Type "$BUMP_TYPE" >/dev/null || exit 0
-
-if git -C "$REPO_ROOT" status --porcelain "version.properties" | grep -q .; then
-  git -C "$REPO_ROOT" add "version.properties"
-  PREVIA_NO_BUMP=1 git -C "$REPO_ROOT" commit --amend --no-edit --no-verify >/dev/null
-fi
+# Excluido del hook global E:/Github/git-hooks.
+# SemVer, tags vX.Y.Z y releases se gestionan en GitHub Actions (.github/workflows/release.yml).
+exit 0

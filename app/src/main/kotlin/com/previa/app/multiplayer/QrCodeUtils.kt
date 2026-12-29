@@ -14,20 +14,36 @@ import com.google.zxing.qrcode.QRCodeWriter
 
 object QrCodeUtils {
     fun buildJoinUri(
-        ip: String,
-        port: Int,
+        transportType: RoomTransportType = RoomTransportType.WIFI_QR,
         code: String,
-        candidateIps: List<String> = emptyList()
+        ip: String = "",
+        port: Int = WifiRoomTransport.DEFAULT_PORT,
+        candidateIps: List<String> = emptyList(),
+        btDeviceName: String = ""
     ): String {
-        val extras = candidateIps
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != ip }
-            .distinct()
-        val base = "previaapp://join?ip=${Uri.encode(ip)}&port=$port&code=${Uri.encode(code)}"
-        return if (extras.isNotEmpty()) {
-            "$base&ips=${Uri.encode(extras.joinToString(","))}"
-        } else {
-            base
+        val cleanCode = code.trim().uppercase()
+        return when (transportType) {
+            RoomTransportType.WIFI_QR -> {
+                val extras = candidateIps
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it != ip }
+                    .distinct()
+                val base = "previaapp://join?t=wifi&ip=${Uri.encode(ip)}&port=$port&code=${Uri.encode(cleanCode)}"
+                if (extras.isNotEmpty()) {
+                    "$base&ips=${Uri.encode(extras.joinToString(","))}"
+                } else {
+                    base
+                }
+            }
+            RoomTransportType.ONLINE -> {
+                "previaapp://join?t=online&code=${Uri.encode(cleanCode)}"
+            }
+            RoomTransportType.NEARBY -> {
+                "previaapp://join?t=nearby&code=${Uri.encode(cleanCode)}"
+            }
+            RoomTransportType.BLUETOOTH_CLASSIC -> {
+                "previaapp://join?t=bt&code=${Uri.encode(cleanCode)}&name=${Uri.encode(btDeviceName.trim())}"
+            }
         }
     }
 
@@ -37,30 +53,70 @@ object QrCodeUtils {
         return runCatching {
             val uri = Uri.parse(trimmed)
             if (uri.scheme.equals("previaapp", ignoreCase = true) && uri.host.equals("join", ignoreCase = true)) {
-                val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
-                val port = uri.getQueryParameter("port")?.toIntOrNull() ?: WifiRoomTransport.DEFAULT_PORT
+                val tParam = uri.getQueryParameter("t")?.trim()?.lowercase().orEmpty()
                 val code = uri.getQueryParameter("code")?.trim().orEmpty().uppercase()
-                val extras = uri.getQueryParameter("ips")
-                    ?.split(",")
-                    ?.map { it.trim() }
-                    ?.filter { it.isNotEmpty() }
-                    .orEmpty()
-                val allIps = (listOf(ip) + extras).filter { it.isNotEmpty() }.distinct()
-                if (ip.isNotEmpty()) {
-                    QrJoinPayload(
-                        ip = ip,
-                        port = port,
-                        code = code,
-                        candidateIps = allIps
-                    )
-                } else null
+
+                when (tParam) {
+                    "online" -> {
+                        if (code.length >= 3) {
+                            QrJoinPayload(
+                                transportType = RoomTransportType.ONLINE,
+                                code = code
+                            )
+                        } else null
+                    }
+                    "nearby" -> {
+                        if (code.length >= 3) {
+                            QrJoinPayload(
+                                transportType = RoomTransportType.NEARBY,
+                                code = code
+                            )
+                        } else null
+                    }
+                    "bt", "bluetooth" -> {
+                        val btName = uri.getQueryParameter("name")?.trim().orEmpty()
+                        if (btName.isNotEmpty() || code.length >= 3) {
+                            QrJoinPayload(
+                                transportType = RoomTransportType.BLUETOOTH_CLASSIC,
+                                code = code,
+                                btDeviceName = btName
+                            )
+                        } else null
+                    }
+                    else -> {
+                        // Wi-Fi + QR (compatible con QR anteriores sin parámetro t=)
+                        val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
+                        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: WifiRoomTransport.DEFAULT_PORT
+                        val extras = uri.getQueryParameter("ips")
+                            ?.split(",")
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
+                            .orEmpty()
+                        val allIps = (listOf(ip) + extras).filter { it.isNotEmpty() }.distinct()
+                        if (ip.isNotEmpty()) {
+                            QrJoinPayload(
+                                transportType = RoomTransportType.WIFI_QR,
+                                ip = ip,
+                                port = port,
+                                code = code,
+                                candidateIps = allIps
+                            )
+                        } else null
+                    }
+                }
             } else {
                 // Fallback por si escriben "192.168.1.10:28970"
                 val parts = trimmed.split(":")
                 val ip = parts.getOrNull(0)?.trim().orEmpty()
                 val port = parts.getOrNull(1)?.toIntOrNull() ?: WifiRoomTransport.DEFAULT_PORT
                 if (ip.count { it == '.' } == 3) {
-                    QrJoinPayload(ip = ip, port = port, code = "", candidateIps = listOf(ip))
+                    QrJoinPayload(
+                        transportType = RoomTransportType.WIFI_QR,
+                        ip = ip,
+                        port = port,
+                        code = "",
+                        candidateIps = listOf(ip)
+                    )
                 } else null
             }
         }.getOrNull()
@@ -100,9 +156,6 @@ object QrCodeUtils {
                 onCanceled()
             }
             .addOnFailureListener { e ->
-                // En varios ROMs (incluyendo HyperOS/MIUI), el gesto táctil de retroceso dentro de
-                // GmsBarcodeScanning dispara addOnFailureListener con "Failed to scan code." o
-                // CODE_SCANNER_CANCELLED / CANCELLED / ABORTED en lugar de addOnCanceledListener.
                 val isUserCancelOrBack = (e is MlKitException && (
                     e.errorCode == MlKitException.CODE_SCANNER_CANCELLED ||
                         e.errorCode == MlKitException.CANCELLED ||
