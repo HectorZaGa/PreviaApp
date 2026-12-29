@@ -1,0 +1,298 @@
+name: Auto Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Tipo de incremento SemVer (auto detecta major/minor/patch por commits)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      exact_version:
+        description: "Versión exacta opcional (ej. 1.0.0) — reemplaza bump"
+        required: false
+        default: ""
+        type: string
+
+env:
+  APP_NAME: "PreviaApp"
+  APK_PREFIX: "previa-app"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Permitir siempre workflow_dispatch manual y evitar bucles con commits del bot
+    if: "github.event_name == 'workflow_dispatch' || (!startsWith(github.event.head_commit.message, 'chore(release):') && github.actor != 'github-actions[bot]')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main (historial y tags completos)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Calcular nueva versión y preparar version.properties
+        id: version
+        shell: bash
+        env:
+          INPUT_BUMP: ${{ github.event.inputs.bump || 'auto' }}
+          INPUT_EXACT_VERSION: ${{ github.event.inputs.exact_version || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          # 1. Leer versión y VERSION_CODE actuales desde version.properties
+          PROP_VER=$(grep -E '^VERSION_NAME=' version.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "0.1.0")
+          PROP_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
+
+          # 2. Leer último tag SemVer vX.Y.Z existente en el repositorio y su VERSION_CODE
+          LAST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
+          TAG_VER="${LAST_TAG#v}"
+          TAG_CODE=0
+          if [ -n "$LAST_TAG" ]; then
+            TAG_CODE=$(git show "${LAST_TAG}:version.properties" 2>/dev/null | grep -E '^VERSION_CODE=' | cut -d'=' -f2 | tr -d '[:space:]' || echo "0")
+            TAG_CODE=${TAG_CODE:-0}
+          fi
+
+          # 3. Resolver la nueva versión
+          EXACT_CLEAN=$(echo "$INPUT_EXACT_VERSION" | tr -d '[:space:]' | sed 's/^v//')
+          if [ -n "$EXACT_CLEAN" ]; then
+            if [[ ! "$EXACT_CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::exact_version debe tener formato SemVer X.Y.Z (ej. 1.0.0). Recibido: '$INPUT_EXACT_VERSION'"
+              exit 1
+            fi
+            NEW_VER="$EXACT_CLEAN"
+            REASON="manual exact_version"
+          else
+            PROP_IS_NEWER=false
+            if [ -n "$TAG_VER" ] && [ "$PROP_VER" != "$TAG_VER" ]; then
+              HIGHEST_CHECK=$(printf '%s\n%s\n' "$PROP_VER" "$TAG_VER" | sort -V | tail -n 1)
+              if [ "$HIGHEST_CHECK" = "$PROP_VER" ]; then
+                PROP_IS_NEWER=true
+              fi
+            fi
+
+            if [ "$EVENT_NAME" = "push" ] && [ "$PROP_IS_NEWER" = "true" ]; then
+              NEW_VER="$PROP_VER"
+              REASON="version.properties editado manualmente"
+            else
+              BASE_VER="$PROP_VER"
+              if [ -n "$TAG_VER" ]; then
+                BASE_VER=$(printf '%s\n%s\n' "$PROP_VER" "$TAG_VER" | sort -V | tail -n 1)
+              fi
+
+              if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_BUMP" != "auto" ]; then
+                RESOLVED_BUMP="$INPUT_BUMP"
+                REASON="bump manual ${RESOLVED_BUMP} desde ${BASE_VER}"
+              else
+                if [ -n "$LAST_TAG" ]; then
+                  COMMIT_RANGE="${LAST_TAG}..HEAD"
+                else
+                  COMMIT_RANGE="HEAD"
+                fi
+
+                SUBJECTS=$(git log "${COMMIT_RANGE}" --fixed-strings --grep='chore(release):' --invert-grep --format='%s' || true)
+                BODIES=$(git log "${COMMIT_RANGE}" --fixed-strings --grep='chore(release):' --invert-grep --format='%b' || true)
+
+                echo "Commits analizados (${COMMIT_RANGE}):"
+                if [ -n "$SUBJECTS" ]; then
+                  printf '%s\n' "$SUBJECTS"
+                else
+                  echo "  (sin commits convencionales nuevos; usando patch por defecto)"
+                fi
+
+                if printf '%s\n' "$SUBJECTS" | grep -qiE '^[a-z0-9_-]+(\([^)]*\))?!:' || \
+                   printf '%s\n' "$BODIES" | grep -qiE '^BREAKING([ -]CHANGE)?:'; then
+                  RESOLVED_BUMP="major"
+                  REASON="auto major (breaking change detectado desde ${BASE_VER})"
+                elif printf '%s\n' "$SUBJECTS" | grep -qiE '^feat(\([^)]*\))?:'; then
+                  RESOLVED_BUMP="minor"
+                  REASON="auto minor (feat detectado desde ${BASE_VER})"
+                else
+                  RESOLVED_BUMP="patch"
+                  REASON="auto patch (fix/mantenimiento desde ${BASE_VER})"
+                fi
+              fi
+
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
+              MAJOR=${MAJOR:-0}
+              MINOR=${MINOR:-0}
+              PATCH=${PATCH:-0}
+
+              case "$RESOLVED_BUMP" in
+                major)
+                  MAJOR=$((MAJOR + 1))
+                  MINOR=0
+                  PATCH=0
+                  ;;
+                minor)
+                  MINOR=$((MINOR + 1))
+                  PATCH=0
+                  ;;
+                *)
+                  PATCH=$((PATCH + 1))
+                  ;;
+              esac
+
+              NEW_VER="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+          fi
+
+          BASE_CODE=$PROP_CODE
+          if [ "$TAG_CODE" -gt "$BASE_CODE" ]; then
+            BASE_CODE=$TAG_CODE
+          fi
+          NEW_CODE=$((BASE_CODE + 1))
+          NEW_TAG="v${NEW_VER}"
+
+          if git rev-parse "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
+            echo "::error::El tag ${NEW_TAG} ya existe. Elige otra versión o incrementa manualmente."
+            exit 1
+          fi
+
+          echo "Prop: ${PROP_VER} (code=${PROP_CODE}) | Último tag: ${TAG_VER:-ninguno}"
+          echo "Nueva versión: ${NEW_VER} (code=${NEW_CODE}, tag=${NEW_TAG}, motivo=${REASON})"
+
+          # Generar notas de actualización limpias para el modal dentro de la app
+          if [ -n "$LAST_TAG" ]; then
+            NOTES_RANGE="${LAST_TAG}..HEAD"
+          else
+            NOTES_RANGE="HEAD"
+          fi
+          RAW_NOTES=$(git log "${NOTES_RANGE}" --no-merges --fixed-strings --grep='chore(release):' --invert-grep --format='%s' || true)
+          FEAT_LINES=""
+          FIX_LINES=""
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            case "$line" in
+              feat:*|feat\(*|feat!:*|feat\(*)
+                CLEAN=$(printf '%s' "$line" | sed -E 's/^feat(\([^)]*\))?!?:[[:space:]]*//')
+                CLEAN="$(printf '%s' "$CLEAN" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+                [ -n "$CLEAN" ] && FEAT_LINES="${FEAT_LINES}- ${CLEAN}"$'\n'
+                ;;
+              fix:*|fix\(*|fix!:*|ui:*|ui\(*|perf:*|perf\(*|refactor:*|refactor\(*)
+                CLEAN=$(printf '%s' "$line" | sed -E 's/^(fix|ui|perf|refactor)(\([^)]*\))?!?:[[:space:]]*//')
+                CLEAN="$(printf '%s' "$CLEAN" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+                [ -n "$CLEAN" ] && FIX_LINES="${FIX_LINES}- ${CLEAN}"$'\n'
+                ;;
+            esac
+          done <<< "$RAW_NOTES"
+
+          {
+            if [ -n "$FEAT_LINES" ]; then
+              echo "Novedades"
+              printf '%s\n' "$FEAT_LINES"
+            fi
+            if [ -n "$FIX_LINES" ]; then
+              echo "Mejoras y correcciones"
+              printf '%s\n' "$FIX_LINES"
+            fi
+            if [ -z "$FEAT_LINES" ] && [ -z "$FIX_LINES" ]; then
+              echo "Mejoras generales y correcciones de estabilidad en ${APP_NAME}."
+            fi
+          } > /tmp/release_notes.md
+
+          # Actualizar version.properties localmente ANTES de compilar (sin push todavía para evitar tags huérfanos si falla el build)
+          cat > version.properties <<EOF
+          VERSION_NAME=${NEW_VER}
+          VERSION_CODE=${NEW_CODE}
+          PRE_RELEASE_SUFFIX=
+          EOF
+          cp version.properties /tmp/release_version.properties
+
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Preparar firma Release (GitHub Secrets opcionales)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${{ runner.temp }}/release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Firma fija configurada desde GitHub Secrets."
+          else
+            echo "::warning::Secrets de firma (ANDROID_KEYSTORE_*) no configurados. Se usará debug.keystore temporal; las futuras actualizaciones OTA requerirán firma fija para actualizar sin desinstalar."
+          fi
+
+      - name: Dar permisos de ejecución a gradlew
+        run: chmod +x ./gradlew
+
+      - name: Compilar APKs Release con splits ABI
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Generar checksums SHA-256 y verificar APKs
+        shell: bash
+        run: |
+          cd app/build/outputs/apk/release
+          rm -f SHA256SUMS.txt
+          sha256sum *.apk > SHA256SUMS.txt
+          ls -lh *.apk SHA256SUMS.txt
+
+      - name: Publicar commit de versión, tag y sincronizar develop
+        shell: bash
+        env:
+          NEW_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.properties
+          git commit -m "chore(release): ${NEW_TAG} [skip ci]"
+          git tag -a "${NEW_TAG}" -m "Release ${NEW_TAG}"
+          git push origin main
+          git push origin "${NEW_TAG}"
+
+          # Sincronizar version.properties de vuelta en develop si existe la rama remota
+          if git ls-remote --exit-code --heads origin develop >/dev/null 2>&1; then
+            git fetch origin develop
+            git checkout -B develop origin/develop
+            cp /tmp/release_version.properties version.properties
+            if ! git diff --quiet version.properties; then
+              git add version.properties
+              git commit -m "chore(release): sincronizar version.properties a ${NEW_TAG} [skip ci]"
+              git push origin develop || echo "::warning::No se pudo sincronizar develop automáticamente (revisa permisos o protección de rama)."
+            fi
+            git checkout main
+          fi
+
+      - name: Publicar GitHub Release con los APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "${{ env.APP_NAME }} ${{ steps.version.outputs.tag }}"
+          generate_release_notes: false
+          body_path: /tmp/release_notes.md
+          files: |
+            app/build/outputs/apk/release/${{ env.APK_PREFIX }}-${{ steps.version.outputs.version }}*.apk
+            app/build/outputs/apk/release/SHA256SUMS.txt
+            !*unaligned*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -59,21 +59,25 @@ val rawStoreFileFromLines: String? = if (keystoreFile.exists()) {
     null
 }
 val previaKeystoreFile: String? = listOfNotNull(
+    System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() },
     System.getenv("PREVIA_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() },
     keystoreProps.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() },
     rawStoreFileFromLines?.replace('\\', '/')?.takeIf { it.isNotEmpty() },
     rawStoreFileFromLines
 ).firstOrNull { rootProject.file(it).exists() }
 val previaKeystorePassword: String? = (
-    System.getenv("PREVIA_KEYSTORE_PASSWORD")
+    System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: System.getenv("PREVIA_KEYSTORE_PASSWORD")
         ?: keystoreProps.getProperty("storePassword")
     )?.takeIf { it.isNotEmpty() }
 val previaKeyAlias: String? = (
-    System.getenv("PREVIA_KEY_ALIAS")
+    System.getenv("ANDROID_KEY_ALIAS")
+        ?: System.getenv("PREVIA_KEY_ALIAS")
         ?: keystoreProps.getProperty("keyAlias")
     )?.trim()?.takeIf { it.isNotEmpty() }
 val previaKeyPassword: String? = (
-    System.getenv("PREVIA_KEY_PASSWORD")
+    System.getenv("ANDROID_KEY_PASSWORD")
+        ?: System.getenv("PREVIA_KEY_PASSWORD")
         ?: keystoreProps.getProperty("keyPassword")
     )?.takeIf { it.isNotEmpty() }
 
