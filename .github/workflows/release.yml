@@ -77,7 +77,9 @@ jobs:
             REASON="manual exact_version"
           else
             PROP_IS_NEWER=false
-            if [ -n "$TAG_VER" ] && [ "$PROP_VER" != "$TAG_VER" ]; then
+            if [ -z "$TAG_VER" ]; then
+              PROP_IS_NEWER=true
+            elif [ "$PROP_VER" != "$TAG_VER" ]; then
               HIGHEST_CHECK=$(printf '%s\n%s\n' "$PROP_VER" "$TAG_VER" | sort -V | tail -n 1)
               if [ "$HIGHEST_CHECK" = "$PROP_VER" ]; then
                 PROP_IS_NEWER=true
