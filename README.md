@@ -20,7 +20,7 @@ Aplicación Android de juegos de fiesta y salas multiplayer (Wi-Fi + QR, Online 
 Este repositorio está **excluido del hook global `E:/Github/git-hooks`** mediante un hook local no-op (`.githooks/post-commit` con `git config --local core.hooksPath .githooks`).
 
 - **Trabajo diario:** siempre en la rama `develop` con commits atómicos siguiendo Conventional Commits (`feat:`, `fix:`, `ui:`, `perf:`, `refactor:`).
-- **Publicación de Releases:** al hacer merge de `develop` → `main` (o manualmente desde *Actions → Auto Release Android APK*), `.github/workflows/release.yml`:
+- **Publicación de Releases:** al hacer merge de `develop` → `main` (o manualmente desde *Actions → Auto Release Android APK*), `.github/workflows/release.yml` invoca `Frankie-Development/workflows` (pipeline de 4 etapas con respaldo local) y:
   1. Calcula la nueva versión SemVer y `VERSION_CODE` en `version.properties`.
   2. Compila los APKs Release con splits ABI y genera `SHA256SUMS.txt` **antes** de crear el tag (evitando tags huérfanos si falla el build).
   3. Crea el commit `chore(release): vX.Y.Z [skip ci]`, publica el tag `vX.Y.Z`, sincroniza `version.properties` de vuelta en `develop` y publica el GitHub Release con notas limpias.
