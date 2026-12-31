@@ -72,7 +72,7 @@
 
 <h1><a id="descarga"></a>Descarga</h1>
 
-<a href="https://github.com/HectorZaGa/PreviaApp/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg" alt="Disponible en GitHub" height="56" /></a>
+<a href="https://github.com/HectorZaGa/PreviaApp/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Disponible en Android" height="56" /></a>
 
 <br/>
 
