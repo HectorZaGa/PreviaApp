@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   release:
-    uses: Frankie-Development/workflows/.github/workflows/android-release.yml@main
+    uses: Frankie-Devs/workflows/.github/workflows/android-release.yml@main
     with:
       app_name: "PreviaApp"
       apk_prefix: "previa-app"
